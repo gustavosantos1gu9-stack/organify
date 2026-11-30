@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAvailableSlots, getAvailableSlotsMultipleDays, getFreeBusy, createEvent, findEvents, deleteEvent } from "@/lib/google-calendar";
 import { ehComandoInterno, limparComandosIA } from "@/lib/limpar-comandos-ia";
+import { horariosMinhaAgenda, registrarErroMinhaAgenda } from "@/lib/minhaagenda";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
 
     // 1. Buscar config da agência
     const { data: ag } = await supabase.from("agencias").select(
-      "openai_key, openai_ativo, openai_modelo, openai_prompt_sistema, openai_max_tokens, openai_temperatura, openai_contexto_mensagens, openai_horario_inicio, openai_horario_fim, evolution_url, evolution_key, whatsapp_instancia, parent_id, google_calendar_refresh_token, google_calendar_ativo, agendamento_ativo, reuniao_tipo, reuniao_link_customizado, reuniao_duracao_minutos, reuniao_horario_inicio, reuniao_horario_fim, reuniao_dias_semana, reuniao_intervalo_minutos, servicos_agenda, zoom_refresh_token, zoom_ativo, nome, ia_debounce_segundos, ia_delay_resposta_segundos, ia_delay_conversa_ativa_segundos, openai_whisper_key"
+      "openai_key, openai_ativo, openai_modelo, openai_prompt_sistema, openai_max_tokens, openai_temperatura, openai_contexto_mensagens, openai_horario_inicio, openai_horario_fim, evolution_url, evolution_key, whatsapp_instancia, parent_id, google_calendar_refresh_token, google_calendar_ativo, agendamento_ativo, reuniao_tipo, reuniao_link_customizado, reuniao_duracao_minutos, reuniao_horario_inicio, reuniao_horario_fim, reuniao_dias_semana, reuniao_intervalo_minutos, servicos_agenda, minhaagenda_slug, zoom_refresh_token, zoom_ativo, nome, ia_debounce_segundos, ia_delay_resposta_segundos, ia_delay_conversa_ativa_segundos, openai_whisper_key"
     ).eq("id", agencia_id).single();
 
     if (!ag) return NextResponse.json({ ok: false, motivo: "Agência não encontrada" });
@@ -449,10 +450,34 @@ REGRAS DE DATA:
           const duracoesUnicas = [...new Set(servicosAgenda.map(s => s.duracao_minutos))];
 
           let blocoServicos = "";
+          // Agenda real no MinhaAgenda: horários livres vêm do link dela (descontando o que
+          // já está ocupado no Google). Se o link falhar, segue com o cálculo pelo Google.
+          const slugMA = (ag as any).minhaagenda_slug as string | null;
+          const datasAtend = dates.filter(d => baseConfig.dias_semana.includes(new Date(`${d}T12:00:00Z`).getUTCDay()));
+          let ocupadoGoogle: { start: string; end: string }[] | null = null;
+          if (slugMA && datasAtend.length) {
+            ocupadoGoogle = await getFreeBusy(ag.google_calendar_refresh_token, `${datasAtend[0]}T00:00:00-03:00`, `${datasAtend[datasAtend.length - 1]}T23:59:59-03:00`).catch(() => []);
+          }
           for (const dur of duracoesUnicas) {
             const servicesComEssaDuracao = servicosAgenda.filter(s => s.duracao_minutos === dur);
             const config = { ...baseConfig, duracao_minutos: dur };
-            const resultados = await getAvailableSlotsMultipleDays(ag.google_calendar_refresh_token, dates, config);
+            let resultados: { data: string; slots: string[] }[] | null = null;
+            if (slugMA && datasAtend.length) {
+              try {
+                const ma = await horariosMinhaAgenda(supabase, agencia_id, slugMA, servicesComEssaDuracao[0].nome, datasAtend);
+                resultados = ma.resultados.map(r => ({
+                  data: r.data,
+                  slots: r.slots.filter(h => {
+                    const ini = new Date(`${r.data}T${h}:00-03:00`).getTime(), fim = ini + dur * 60000;
+                    return ini > Date.now() + 60 * 60000 && !(ocupadoGoogle || []).some(b => ini < new Date(b.end).getTime() && fim > new Date(b.start).getTime());
+                  }),
+                }));
+              } catch (e: any) {
+                console.error(`[IA] MinhaAgenda falhou (${agencia_id}), usando Google:`, e?.message);
+                await registrarErroMinhaAgenda(supabase, agencia_id, e?.message || "erro").catch(() => {});
+              }
+            }
+            if (!resultados) resultados = await getAvailableSlotsMultipleDays(ag.google_calendar_refresh_token, dates, config);
             const diasComSlots = resultados.filter(r => r.slots.length > 0).map(r => ({ ...r, diaSemana: dateLabels[r.data] }));
             const nomes = servicesComEssaDuracao.map(s => s.nome).join(", ");
             const slotsTexto = diasComSlots.length === 0
@@ -766,6 +791,29 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
           console.warn(`[IA] AGENDAR bloqueado: ${dataAgendar} ${horarioAgendar} foi ocupado antes da confirmação`);
           horarioOcupadoNaConfirmacao = true;
           throw new Error("horario_ocupado");
+        }
+        // Agenda real no MinhaAgenda: o horário ainda está livre lá?
+        const slugMAConf = (ag as any).minhaagenda_slug as string | null;
+        if (slugMAConf) {
+          let servs: { nome: string; duracao_minutos: number }[] = [];
+          try { const raw = (ag as any).servicos_agenda; servs = ((typeof raw === "string" ? JSON.parse(raw) : raw) || []).filter((s: any) => s?.nome?.trim()); } catch {}
+          const sv = servs.find(s => s.duracao_minutos === duracaoMinutos)
+            || servs.find(s => tipoDoComando && s.nome.toLowerCase().includes(tipoDoComando.trim().toLowerCase().split(" ")[0]))
+            || servs[servs.length - 1];
+          if (sv) {
+            try {
+              const ma = await horariosMinhaAgenda(supabase, agencia_id, slugMAConf, sv.nome, [dataAgendar]);
+              if (!(ma.resultados[0]?.slots || []).includes(horarioAgendar)) {
+                console.warn(`[IA] AGENDAR bloqueado: ${dataAgendar} ${horarioAgendar} não está mais livre no MinhaAgenda`);
+                horarioOcupadoNaConfirmacao = true;
+                throw new Error("horario_ocupado");
+              }
+            } catch (e: any) {
+              if (e?.message === "horario_ocupado") throw e;
+              console.error(`[IA] MinhaAgenda indisponível na confirmação (${agencia_id}), seguindo pelo Google:`, e?.message);
+              await registrarErroMinhaAgenda(supabase, agencia_id, e?.message || "erro").catch(() => {});
+            }
+          }
         }
 
         if (tipo === "google_meet") {
