@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getAvailableSlots, getAvailableSlotsMultipleDays, createEvent, findEvents, deleteEvent } from "@/lib/google-calendar";
+import { getAvailableSlots, getAvailableSlotsMultipleDays, getFreeBusy, createEvent, findEvents, deleteEvent } from "@/lib/google-calendar";
 import { ehComandoInterno, limparComandosIA } from "@/lib/limpar-comandos-ia";
 
 export const runtime = "nodejs";
@@ -725,6 +725,8 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
     // 6b. Detectar comando de agendamento na resposta da IA
     console.log(`[IA] Resposta bruta (100chars): ${resposta.slice(-100)}`);
     const agendarMatch = resposta.match(/\[AGENDAR:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?:\s+NOME:\s*(.+?))?(?:\s+TIPO:\s*(.+?))?(?:\s+DURACAO:\s*(\d+))?\s*\]/);
+    // true quando o horário pedido foi ocupado entre a oferta e a confirmação (não gravou no Google)
+    let horarioOcupadoNaConfirmacao = false;
     if (agendarMatch && ag.agendamento_ativo && ag.google_calendar_refresh_token) {
       const [, dataAgendar, horarioAgendar, nomeDoComando, tipoDoComando, duracaoDoComando] = agendarMatch;
 
@@ -753,6 +755,18 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
 
         let meetingLink = "";
         const tipo = tipoReuniao;
+
+        // Reconsultar a agenda imediatamente antes de gravar: o horário pode ter sido
+        // ocupado depois que a IA ofereceu (outra conversa ou marcação manual).
+        const ocupadoAgora = await getFreeBusy(ag.google_calendar_refresh_token, startDt.toISOString(), endDt.toISOString());
+        const conflitoAgora = ocupadoAgora.some(b =>
+          startDt.getTime() < new Date(b.end).getTime() && endDt.getTime() > new Date(b.start).getTime()
+        );
+        if (conflitoAgora) {
+          console.warn(`[IA] AGENDAR bloqueado: ${dataAgendar} ${horarioAgendar} foi ocupado antes da confirmação`);
+          horarioOcupadoNaConfirmacao = true;
+          throw new Error("horario_ocupado");
+        }
 
         if (tipo === "google_meet") {
           const event = await createEvent(ag.google_calendar_refresh_token, {
@@ -852,7 +866,7 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
 
         console.log(`[IA] Agendamento criado: ${dataAgendar} ${horarioAgendar} (${tipo})`);
       } catch (e: any) {
-        if (e?.message !== "data_passado") {
+        if (e?.message !== "data_passado" && e?.message !== "horario_ocupado") {
           console.error("[IA] Erro ao criar agendamento:", e?.message || e);
         }
         // Token expirado/revogado → desativar Google Calendar para mostrar alerta de reconexão
@@ -861,6 +875,10 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
           await supabase.from("agencias").update({ google_calendar_ativo: false }).eq("id", agencia_id);
         }
         resposta = resposta.replace(/\[AGENDAR:[^\]]+\]/, "").trim();
+        // Horário ocupado: não enviar a confirmação que a IA escreveu, pois nada foi gravado.
+        if (horarioOcupadoNaConfirmacao) {
+          resposta = "Esse horário acabou de ser preenchido aqui na agenda. Posso te passar outras opções de horário?";
+        }
       }
     }
 
@@ -1080,7 +1098,7 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
       let novaFase: string | null = null;
 
       // Prioridade: agendou > recebeu_horarios > viu_funil > recebeu_preco > qualificacao
-      if (agendarMatch && ag.agendamento_ativo && ag.google_calendar_refresh_token) {
+      if (agendarMatch && !horarioOcupadoNaConfirmacao && ag.agendamento_ativo && ag.google_calendar_refresh_token) {
         novaFase = "agendou";
       } else if (agendarMatch) {
         novaFase = "recebeu_horarios";
