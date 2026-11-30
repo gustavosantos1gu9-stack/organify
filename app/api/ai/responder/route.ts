@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAvailableSlots, getAvailableSlotsMultipleDays, createEvent, findEvents, deleteEvent } from "@/lib/google-calendar";
+import { ehComandoInterno, limparComandosIA } from "@/lib/limpar-comandos-ia";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -692,14 +693,7 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
     if (!resposta) return NextResponse.json({ ok: false, motivo: "Sem resposta da IA" });
 
     // 6a. Se a IA decidiu não responder ou sinalizou comando interno, abortar silenciosamente
-    const respostaTrim = resposta.trim().toUpperCase();
-    if (
-      respostaTrim === "NAO_RESPONDER" ||
-      respostaTrim === "NÃO_RESPONDER" ||
-      /^\[\s*SINALIZAR/i.test(resposta.trim()) ||
-      /^\[\s*TRANSFERIR/i.test(resposta.trim()) ||
-      /^\[\s*ENCAMINHAR/i.test(resposta.trim())
-    ) {
+    if (ehComandoInterno(resposta)) {
       console.log(`[IA] Comando interno detectado, não enviando: ${resposta.slice(0, 80)}`);
       return NextResponse.json({ ok: false, motivo: "IA sinalizou comando interno" });
     }
@@ -725,7 +719,7 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
       .replace(/^["""'']/g, "").replace(/["""'']$/g, "")
       .trim();
     // Remover qualquer tag de comando residual que não deveria ir pro lead
-    resposta = resposta.replace(/\[SINALIZAR[^\]]*\]/gi, "").replace(/\[TRANSFERIR[^\]]*\]/gi, "").replace(/\[ENCAMINHAR[^\]]*\]/gi, "").trim();
+    resposta = limparComandosIA(resposta);
     if (!resposta) return NextResponse.json({ ok: false, motivo: "Resposta ficou vazia após limpar comandos" });
 
     // 6b. Detectar comando de agendamento na resposta da IA

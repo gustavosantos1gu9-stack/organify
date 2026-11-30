@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getAvailableSlotsMultipleDays } from "@/lib/google-calendar";
+import { ehComandoInterno, limparComandosIA } from "@/lib/limpar-comandos-ia";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -280,6 +281,16 @@ Mude o ângulo completamente: pergunte se ficou alguma dúvida, explore o desejo
       if (!texto) {
         await marcarErro(followup_fila_id, "IA não gerou resposta");
         return NextResponse.json({ ok: false, motivo: "IA sem resposta" });
+      }
+      // Comando interno da IA (ex.: [SINALIZAR SECRETÁRIA: ...]) nunca vai para a lead
+      if (ehComandoInterno(texto)) {
+        await marcarErro(followup_fila_id, `IA retornou comando interno, não enviado: ${texto.slice(0, 80)}`);
+        return NextResponse.json({ ok: false, motivo: "IA retornou comando interno" });
+      }
+      texto = limparComandosIA(texto, true);
+      if (!texto) {
+        await marcarErro(followup_fila_id, "Texto vazio após remover comandos internos");
+        return NextResponse.json({ ok: false, motivo: "Vazio após limpar comandos" });
       }
     } else {
       // Template fixo com substituições
