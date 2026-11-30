@@ -19,14 +19,6 @@ const INSTANCIAS_IGNORADAS = new Set(["jeci-soares", "mayara-costa", "teste-ia"]
 // Instâncias pausadas: fechar alertas silenciosamente, não monitorar
 const INSTANCIAS_PAUSADAS = new Set(["rafaela-costa", "katy", "lidia-takaki-botox"]);
 
-// Horário comercial (BRT = UTC-3)
-function isHorarioComercial(): boolean {
-  const now = new Date();
-  const brt = new Date(now.getTime() - 3 * 60 * 60 * 1000);
-  const h = brt.getUTCHours();
-  return h >= 8 && h < 21;
-}
-
 function formatarHoraBRT(isoDate: string): string {
   const d = new Date(isoDate);
   const brt = new Date(d.getTime() - 3 * 60 * 60 * 1000);
@@ -82,6 +74,10 @@ async function enviarEmail(texto: string): Promise<{ canal: string }> {
 }
 
 // Criar alerta (evitar spam: um alerta aberto por tipo por instância)
+// Só estes tipos avisam no grupo: 24h sem mensagem e atraso muito longo.
+// Os demais (desconexão, atraso leve) ficam só registrados na tela Status do WhatsApp.
+const TIPOS_QUE_AVISAM = new Set(["silence", "delay_critico"]);
+
 async function abrirAlerta(
   agenciaId: string, instancia: string, nome: string,
   tipo: string, motivo: string, evoUrl: string, evoKey: string
@@ -92,6 +88,7 @@ async function abrirAlerta(
 
   const isWaFinancas = instancia === WA_FINANCAS_INSTANCIA;
   const texto = `⚠️ WhatsApp com problema: ${nome} (${instancia}) — ${motivo}`;
+  const avisa = TIPOS_QUE_AVISAM.has(tipo);
 
   const { data: alerta } = await supabase.from("instancia_alertas").insert({
     agencia_id: agenciaId,
@@ -99,8 +96,9 @@ async function abrirAlerta(
     tipo,
     mensagem: texto,
     email_enviado: false,
-    canal: null,
+    canal: avisa ? null : "silencioso",
   }).select("id").single();
+  if (!avisa) { console.log(`[heartbeat] ${tipo} registrado sem aviso para ${instancia}`); return; }
 
   const { canal, ok } = await enviarAlerta(texto, evoUrl, evoKey, isWaFinancas);
   console.log(`[heartbeat] ALERTA ${tipo} aberto para ${instancia} (${nome}) — canal: ${canal}`);
@@ -117,12 +115,14 @@ async function resolverAlerta(
   tipo: string, evoUrl: string, evoKey: string
 ) {
   const { data: aberto } = await supabase.from("instancia_alertas")
-    .select("id").eq("instancia", instancia).eq("tipo", tipo).eq("resolvido", false).limit(1);
+    .select("id, canal").eq("instancia", instancia).eq("tipo", tipo).eq("resolvido", false).limit(1);
   if (!aberto?.length) return;
 
   await supabase.from("instancia_alertas")
     .update({ resolvido: true, resolvido_at: new Date().toISOString() })
     .eq("instancia", instancia).eq("tipo", tipo).eq("resolvido", false);
+  // "Voltou ao normal" só para o que foi avisado no grupo
+  if (!TIPOS_QUE_AVISAM.has(tipo) || aberto[0].canal === "silencioso") return;
 
   const isWaFinancas = instancia === WA_FINANCAS_INSTANCIA;
   const texto = `✅ ${nome} (${instancia}) voltou ao normal.`;
@@ -188,9 +188,10 @@ export async function GET(req: NextRequest) {
 
     resultados[inst].state = state;
 
-    if (state !== "open") {
+    const conectado = state === "open";
+    if (!conectado) {
+      // Registra sem avisar; se ficar 24h sem mensagem, o aviso de silêncio (abaixo) dispara
       await abrirAlerta(ag.id, inst, ag.nome, "state", `desconectado (estado: ${state})`, evoUrl, evoKey);
-      continue; // não verifica delay/silêncio se desconectado
     } else {
       await resolverAlerta(ag.id, inst, ag.nome, "state", evoUrl, evoKey);
     }
@@ -203,7 +204,7 @@ export async function GET(req: NextRequest) {
     let maxDelayMin: number | null = null;
     let delayCheckRodou = false;
 
-    {
+    if (conectado) {
       const { data: logs } = await supabase.from("webhook_payload_logs")
         .select("created_at, payload")
         .eq("agencia_id", ag.id)
@@ -247,9 +248,9 @@ export async function GET(req: NextRequest) {
       } else {
         await resolverAlerta(ag.id, inst, ag.nome, "delay", evoUrl, evoKey);
       }
-      // Nível crítico: atraso acima de 1h quase sempre é sessão com erro de criptografia ("Bad MAC")
-      // e a fila só cresce. Avisa uma vez, pelo grupo e também por e-mail, com a ação a tomar.
-      const atrasoCritico = maxDelayMin !== null && maxDelayMin > 60;
+      // Atraso muito longo (acima de 2h): quase sempre é sessão com erro de criptografia ("Bad MAC")
+      // e a fila só cresce. É o único atraso que avisa no grupo — uma vez, e também por e-mail.
+      const atrasoCritico = maxDelayMin !== null && maxDelayMin > 120;
       if (atrasoCritico) {
         const horas = maxDelayMin! >= 120 ? `${Math.round(maxDelayMin! / 60)}h` : `${Math.round(maxDelayMin!)} min`;
         const motivo = `🔴 CRÍTICO: mensagens chegando com ${horas} de atraso e a fila tende a crescer. ` +
@@ -263,17 +264,12 @@ export async function GET(req: NextRequest) {
     }
     // Se delayCheckRodou === false (sem logs nos últimos 15 min), não tocar no alerta de delay
 
-    // ── VERIFICAÇÃO 3: SILÊNCIO (sem mensagens recebidas há > 2h) ──
-    // Só verificar no horário comercial (8h-21h BRT)
-    if (!isHorarioComercial()) {
-      resultados[inst].silence = "fora_horario";
-      // NÃO resolve alerta fora do horário — check não rodou
-      continue;
-    }
+    // ── VERIFICAÇÃO 3: SILÊNCIO (sem nenhuma mensagem recebida há 24h) ──
+    // Roda a qualquer hora e também com o WhatsApp desconectado.
 
     // Usar SQL function com JOIN por agencia_id — evita passar lista enorme de IDs
     const { data: atividadeRows, error: atividadeErr } = await supabase
-      .rpc("instancia_tem_atividade_recente", { p_agencia_id: ag.id });
+      .rpc("instancia_tem_atividade_recente", { p_agencia_id: ag.id, p_horas_silencio: 24 });
 
     if (atividadeErr || !atividadeRows?.length) {
       console.error(`[heartbeat] Erro ao checar silêncio para ${inst}:`, atividadeErr);
@@ -291,9 +287,10 @@ export async function GET(req: NextRequest) {
       continue;
     }
 
-    resultados[inst].silence = !tem_msg_recente;
+    const semMsg24h = !tem_msg_recente;
+    resultados[inst].silence = semMsg24h;
 
-    if (!tem_msg_recente) {
+    if (semMsg24h) {
       const horario = ultima_msg_at ? formatarHoraBRT(ultima_msg_at) : "?";
       await abrirAlerta(ag.id, inst, ag.nome, "silence",
         `sem mensagens desde ${horario}`, evoUrl, evoKey);
