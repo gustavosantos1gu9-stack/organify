@@ -42,6 +42,19 @@ async function get(path: string, token: string, ms = 45000) {
 }
 
 async function post(path: string, token: string, campos: Record<string, unknown>) {
+  try {
+    return await postUmaVez(path, token, campos);
+  } catch (e) {
+    // Limite de chamadas: espera um pouco e tenta mais uma vez antes de desistir
+    if (e instanceof ErroMeta && ehLimite(e.detalhe)) {
+      await new Promise(r => setTimeout(r, 20000));
+      return await postUmaVez(path, token, campos);
+    }
+    throw e;
+  }
+}
+
+async function postUmaVez(path: string, token: string, campos: Record<string, unknown>) {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(campos)) if (v !== undefined && v !== null) body.set(k, typeof v === "string" ? v : JSON.stringify(v));
   const r = await fetch(`${META}/${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString(), signal: AbortSignal.timeout(60000) }).catch((e: any) => {
@@ -52,11 +65,17 @@ async function post(path: string, token: string, campos: Record<string, unknown>
   return j;
 }
 
+/** Erros de limite de chamadas do Meta (usuário, app ou conta de anúncio). */
+function ehLimite(e: any): boolean {
+  const c = Number(e?.code);
+  return c === 4 || c === 17 || c === 32 || c === 613 || (c >= 80000 && c <= 80014);
+}
+
 function traduzir(e: any): string {
   const m = e?.error_user_msg || e?.error_user_title || e?.message || "Erro no Meta";
   if (e?.code === 190) return "O acesso ao Facebook expirou. Reconecte o Meta em Integrações.";
   if (e?.code === 200 || e?.code === 10) return `Sem permissão no Meta para isso: ${m}`;
-  if (e?.code === 17 || e?.code === 4 || e?.code === 613) return "O Meta pediu uma pausa por excesso de chamadas. Tente de novo em alguns minutos.";
+  if (ehLimite(e)) return "O Meta pediu uma pausa por excesso de chamadas nesta conta de anúncio. Espere uns 10 minutos e tente de novo.";
   return m;
 }
 
@@ -79,7 +98,7 @@ export async function acessoDaCliente(supabase: SupabaseClient, clienteId: strin
 /** Lê o "modelo da conta": último anúncio de WhatsApp (página, Instagram, boas-vindas, endereço). */
 export async function contextoConta(token: string, act: string): Promise<Contexto> {
   const filtro = encodeURIComponent(JSON.stringify([{ field: "ad.effective_status", operator: "IN", value: ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED"] }]));
-  const ads = (await get(`${act}/ads?fields=created_time,creative{object_story_spec,degrees_of_freedom_spec,instagram_user_id,effective_instagram_media_id},adset{targeting,promoted_object}&filtering=${filtro}&limit=60`, token)).data || [];
+  const ads = (await get(`${act}/ads?fields=created_time,creative{object_story_spec,degrees_of_freedom_spec,instagram_user_id,effective_instagram_media_id},adset{targeting,promoted_object}&filtering=${filtro}&limit=15`, token)).data || [];
   for (const a of ads) if (a.creative?.instagram_user_id && a.creative.object_story_spec && !a.creative.object_story_spec.instagram_user_id) a.creative.object_story_spec.instagram_user_id = a.creative.instagram_user_id;
   ads.sort((a: any, b: any) => String(b.created_time).localeCompare(String(a.created_time)));
   const wpp = ads.find((a: any) => a.creative?.object_story_spec?.video_data?.call_to_action?.type === "WHATSAPP_MESSAGE"

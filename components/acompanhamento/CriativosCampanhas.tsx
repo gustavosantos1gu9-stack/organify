@@ -325,7 +325,7 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
           <span className="ac-mini-tit">Criadas pela plataforma</span>
           {regs.map(r => (
             <div key={r.id}>
-              {new Date(r.created_at).toLocaleDateString("pt-BR")} · {r.nome || r.tipo} · {r.status === "pausada" ? "criada pausada" : r.status === "erro" ? `erro: ${r.erro}` : r.status}
+              {new Date(r.created_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} ·{r.nome || r.tipo} · {r.status === "pausada" ? "criada pausada" : r.status === "erro" ? `erro: ${r.erro}` : r.status}
             </div>
           ))}
         </div>
