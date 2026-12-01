@@ -96,7 +96,14 @@ export async function contextoConta(token: string, act: string): Promise<Context
     try { igId = (await get(`${pageId}/instagram_accounts?fields=id&limit=5`, token)).data?.[0]?.id || null; } catch { /* sem IG */ }
   }
   let igUsername: string | null = null;
-  if (igId) { try { igUsername = (await get(`${igId}?fields=username`, token)).username || null; } catch { /* segue */ } }
+  // @ do Instagram: do link "Ver perfil" de um anúncio de acessar perfil (não exige permissão extra)
+  for (const a of ads) {
+    const link = a.creative?.object_story_spec?.video_data?.call_to_action?.value?.link || a.creative?.object_story_spec?.link_data?.call_to_action?.value?.link || "";
+    const m = /instagram\.com\/([A-Za-z0-9._]+)/i.exec(link);
+    if (m) { igUsername = m[1]; break; }
+  }
+  if (igId && !igUsername) { try { igUsername = (await get(`${igId}?fields=username`, token)).username || null; } catch { /* sem permissão para ler o @ */ } }
+  if (igId && !igUsername) { try { igUsername = (await get(`${act}/instagram_accounts?fields=id,username&limit=10`, token)).data?.find((x: any) => x.id === igId)?.username || null; } catch { /* segue */ } }
 
   const spec = wpp?.creative?.object_story_spec;
   const boasVindas = spec?.video_data?.page_welcome_message || spec?.link_data?.page_welcome_message || null;
@@ -249,6 +256,7 @@ const up = (s: string) => (s || "").trim().toUpperCase();
 export async function criarCampanha(ctx: Contexto, p: Pedido) {
   const ehWpp = p.tipo === "wpp";
   if (!ctx.igId && (p.posicionamento !== "facebook" || !ehWpp)) throw new ErroMeta("Não encontrei o Instagram ligado a esta conta de anúncio. No Gerenciador de Negócios, conecte o Instagram da cliente à conta de anúncio e tente de novo. Nada foi criado.");
+  if (!ehWpp && !ctx.igUsername) throw new ErroMeta("Não consegui ler o @ do Instagram da cliente para o botão \"Ver perfil\". Crie a de WhatsApp, ou peça para eu ajustar o acesso. Nada foi criado.");
   const nomeCampanha = ehWpp ? `[ABO][ENG][WPP][${dataCurta()}]` : `[ABO][TFG][ACESSAR PERFIL][${dataCurta()}]`;
 
   // Localização: endereço/cidade informados ou o do último anúncio da conta, com o raio escolhido

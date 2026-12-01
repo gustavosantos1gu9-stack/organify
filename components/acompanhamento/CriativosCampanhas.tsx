@@ -264,7 +264,7 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
           ) : (
             <>
               <p className="cc-ctx">
-                Conta {ctx.conta} · Instagram {ctx.instagram ? `@${ctx.instagram}` : "não encontrado"} ·{" "}
+                Conta {ctx.conta} · Instagram {ctx.instagram ? `@${ctx.instagram}` : ctx.tem_instagram ? "encontrado" : "não encontrado"} ·{" "}
                 {ctx.modelo ? "copiando página, mensagem de boas-vindas e endereço do último anúncio de WhatsApp" : "conta sem anúncio de WhatsApp anterior"}
                 {ctx.endereco ? ` · endereço: ${ctx.endereco}` : ""}
               </p>
