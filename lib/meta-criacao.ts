@@ -64,22 +64,36 @@ export async function acessoDaCliente(supabase: SupabaseClient, clienteId: strin
 /** Lê o "modelo da conta": último anúncio de WhatsApp (página, Instagram, boas-vindas, endereço). */
 export async function contextoConta(token: string, act: string): Promise<Contexto> {
   const filtro = encodeURIComponent(JSON.stringify([{ field: "ad.effective_status", operator: "IN", value: ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED"] }]));
-  const ads = (await get(`${act}/ads?fields=created_time,creative{object_story_spec,degrees_of_freedom_spec},adset{targeting,promoted_object}&filtering=${filtro}&limit=60`, token)).data || [];
+  const ads = (await get(`${act}/ads?fields=created_time,creative{object_story_spec,degrees_of_freedom_spec,instagram_user_id,effective_instagram_media_id},adset{targeting,promoted_object}&filtering=${filtro}&limit=60`, token)).data || [];
+  for (const a of ads) if (a.creative?.instagram_user_id && a.creative.object_story_spec && !a.creative.object_story_spec.instagram_user_id) a.creative.object_story_spec.instagram_user_id = a.creative.instagram_user_id;
   ads.sort((a: any, b: any) => String(b.created_time).localeCompare(String(a.created_time)));
   const wpp = ads.find((a: any) => a.creative?.object_story_spec?.video_data?.call_to_action?.type === "WHATSAPP_MESSAGE"
     || a.creative?.object_story_spec?.link_data?.call_to_action?.type === "WHATSAPP_MESSAGE");
   const qualquer = wpp || ads.find((a: any) => a.creative?.object_story_spec?.page_id);
 
   let pageId: string | null = qualquer?.creative?.object_story_spec?.page_id || qualquer?.adset?.promoted_object?.page_id || null;
-  let igId: string | null = qualquer?.creative?.object_story_spec?.instagram_user_id || null;
+  let igId: string | null = qualquer?.creative?.object_story_spec?.instagram_user_id
+    || qualquer?.creative?.object_story_spec?.instagram_actor_id
+    || ads.map((a: any) => a.creative?.object_story_spec?.instagram_user_id || a.creative?.object_story_spec?.instagram_actor_id).find(Boolean)
+    || null;
   if (!pageId) {
     const pages = (await get(`${act}/promote_pages?fields=id,name,instagram_business_account&limit=5`, token)).data || [];
     pageId = pages[0]?.id || null;
     igId = igId || pages[0]?.instagram_business_account?.id || null;
   }
   if (!pageId) throw new ErroMeta("Não encontrei a página do Facebook ligada a esta conta de anúncio.");
+  // Outros lugares onde o Meta guarda o Instagram da conta/página
   if (!igId) {
-    try { igId = (await get(`${pageId}?fields=instagram_business_account`, token)).instagram_business_account?.id || null; } catch { /* sem IG */ }
+    try { igId = (await get(`${act}/instagram_accounts?fields=id,username&limit=5`, token)).data?.[0]?.id || null; } catch { /* segue */ }
+  }
+  if (!igId) {
+    try {
+      const p = await get(`${pageId}?fields=instagram_business_account,connected_instagram_account`, token);
+      igId = p.instagram_business_account?.id || p.connected_instagram_account?.id || null;
+    } catch { /* sem IG */ }
+  }
+  if (!igId) {
+    try { igId = (await get(`${pageId}/instagram_accounts?fields=id&limit=5`, token)).data?.[0]?.id || null; } catch { /* sem IG */ }
   }
   let igUsername: string | null = null;
   if (igId) { try { igUsername = (await get(`${igId}?fields=username`, token)).username || null; } catch { /* segue */ } }
@@ -170,6 +184,7 @@ const up = (s: string) => (s || "").trim().toUpperCase();
 /** Cria campanha + conjuntos + anúncios, tudo PAUSADO, com os nomes no padrão. */
 export async function criarCampanha(ctx: Contexto, p: Pedido) {
   const ehWpp = p.tipo === "wpp";
+  if (!ctx.igId) throw new ErroMeta("Não encontrei o Instagram ligado a esta conta de anúncio. No Gerenciador de Negócios, conecte o Instagram da cliente à conta de anúncio e tente de novo. Nada foi criado.");
   const nomeCampanha = ehWpp ? `[ABO][ENG][WPP][${dataCurta()}]` : `[ABO][TFG][ACESSAR PERFIL][${dataCurta()}]`;
 
   // Localização: endereço do modelo da conta, com o raio escolhido; ou o endereço informado
