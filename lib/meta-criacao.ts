@@ -360,6 +360,7 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
   });
 
   const criados: { conjunto: string; conjuntoId: string; anuncios: { nome: string; id: string }[] }[] = [];
+  let etapa = "conjunto"; // em qual passo deu erro (vai no detalhe do erro)
   try {
   for (const c of p.conjuntos) {
     const nomeConj = p.publico === "quente" ? `[PUBQUENTE][${up(c.tema)}]` : `[ESTETICA][MULHERES][${up(c.tema)}]`;
@@ -368,6 +369,7 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       daily_budget: String(Math.round(p.orcamentoDia * 100)),
       targeting: segmentacao(),
     };
+    etapa = "conjunto";
     const conj: { id: string } = await post(`${ctx.act}/adsets`, ctx.token, {
       ...ajustes, campaign_id: camp.id,
       billing_event: "IMPRESSIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP",
@@ -381,9 +383,11 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       if (!ehWpp && e instanceof ErroMeta && Number(e.detalhe?.error_subcode) === 2016153) {
         const modelo = await conjuntoModeloPerfil(ctx);
         if (!modelo) throw new ErroMeta("O Meta só deixa criar \"acessar perfil\" por aqui duplicando uma campanha que já existe, e esta conta não tem nenhuma. Crie uma campanha de acessar perfil no Gerenciador uma vez; depois a plataforma usa ela como modelo.");
+        etapa = "duplicar conjunto";
         const copia = await post(`${modelo}/copies`, ctx.token, { campaign_id: camp.id, deep_copy: false, status_option: "PAUSED" });
         const novoId = copia.copied_adset_id || copia.ad_object_ids?.[0]?.copied_id;
         if (!novoId) throw new ErroMeta("O Meta não devolveu o conjunto duplicado.");
+        etapa = "ajustar conjunto duplicado";
         await post(novoId, ctx.token, ajustes);
         return { id: String(novoId) };
       }
@@ -400,6 +404,7 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       if (capa) video_data.image_url = capa;
       if (a.criativo.titulo) video_data.title = a.criativo.titulo;
       if (ehWpp && ctx.boasVindas) video_data.page_welcome_message = ctx.boasVindas;
+      etapa = "criativo";
       const creative = await post(`${ctx.act}/adcreatives`, ctx.token, {
         name: `AD${n} - ${up(c.tema)}`,
         object_story_spec: { page_id: ctx.pageId, ...(ctx.igId ? { instagram_user_id: ctx.igId } : {}), video_data },
@@ -416,6 +421,7 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       });
       criativosCriados.push(creative.id);
       const nomeAd = `AD${n} - ${up(c.tema)}`;
+      etapa = "anúncio";
       const ad = await post(`${ctx.act}/ads`, ctx.token, { name: nomeAd, adset_id: conj.id, creative: { creative_id: creative.id }, status: "PAUSED" });
       anuncios.push({ nome: nomeAd, id: ad.id });
       n++;
@@ -425,7 +431,10 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
   } catch (e) {
     // Algo falhou depois de criar a campanha: apaga a campanha (e o que tiver dentro) para não sobrar campanha vazia
     await apagarTudo(ctx.token, camp.id, criativosCriados);
-    if (e instanceof ErroMeta) e.message = `${e.message} (A campanha incompleta foi apagada.)`;
+    if (e instanceof ErroMeta) {
+      e.message = `${e.message} (A campanha incompleta foi apagada.)`;
+      e.detalhe = { ...(e.detalhe || {}), etapa };
+    }
     throw e;
   }
   if (p.teste) await apagarTudo(ctx.token, camp.id, criativosCriados);
