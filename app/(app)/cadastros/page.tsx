@@ -98,7 +98,8 @@ export default function CadastrosPage() {
       : [filtro];
     let q = supabase.from("cadastros_clientes").select("*");
     q = filtro === "aprovado" ? q.or("status.eq.aprovado,status.like.contrato_%") : q.in("status", statusFiltro);
-    const { data } = await q.order("criado_em", { ascending: true });
+    // Pendentes: mais antigos primeiro (fila). Demais abas: mais recentes primeiro.
+    const { data } = await q.order("criado_em", { ascending: filtro === "pendente" });
     setCadastros(data || []);
     setLoading(false);
   };
