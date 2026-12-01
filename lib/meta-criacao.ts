@@ -1,0 +1,236 @@
+// Criação de campanhas no padrão Salx (sempre PAUSADAS).
+// Página, Instagram, mensagem de boas-vindas e endereço vêm do último anúncio de WhatsApp da própria conta
+// (o "modelo da conta"); sem anúncio anterior, usa a página/Instagram ligados à conta e o endereço informado.
+import { SupabaseClient } from "@supabase/supabase-js";
+import { baixarTrecho, tokenDrive } from "@/lib/google-drive";
+
+const META = "https://graph.facebook.com/v21.0";
+
+export const INTERESSES_BASE = [
+  { id: "6003110046272", name: "Estética (filosofia)" },
+  { id: "664130153728886", name: "Cuidados com a pele (cosméticos)" },
+  { id: "6003135449040", name: "Cuidado pessoal (artigos de higiene)" },
+];
+
+export type Contexto = {
+  token: string; act: string; pageId: string; igId: string | null; igUsername: string | null;
+  boasVindas: string | null; dof: any | null; local: any | null; modelo: boolean;
+};
+
+export class ErroMeta extends Error {
+  constructor(msg: string, public detalhe?: any) { super(msg); }
+}
+
+async function get(path: string, token: string) {
+  const r = await fetch(`${META}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+  const j = await r.json();
+  if (j.error) throw new ErroMeta(traduzir(j.error), j.error);
+  return j;
+}
+
+async function post(path: string, token: string, campos: Record<string, unknown>) {
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(campos)) if (v !== undefined && v !== null) body.set(k, typeof v === "string" ? v : JSON.stringify(v));
+  const r = await fetch(`${META}/${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString(), signal: AbortSignal.timeout(30000) });
+  const j = await r.json();
+  if (j.error) throw new ErroMeta(traduzir(j.error), j.error);
+  return j;
+}
+
+function traduzir(e: any): string {
+  const m = e?.error_user_msg || e?.error_user_title || e?.message || "Erro no Meta";
+  if (e?.code === 190) return "O acesso ao Facebook expirou. Reconecte o Meta em Integrações.";
+  if (e?.code === 200 || e?.code === 10) return `Sem permissão no Meta para isso: ${m}`;
+  if (e?.code === 17 || e?.code === 4 || e?.code === 613) return "O Meta pediu uma pausa por excesso de chamadas. Tente de novo em alguns minutos.";
+  return m;
+}
+
+/** Token e conta de anúncio da cliente (pelo relatório vinculado na Carteira). */
+export async function acessoDaCliente(supabase: SupabaseClient, clienteId: string) {
+  const { data: cli } = await supabase.from("controle_clientes").select("id, nome, relatorio_id, agencia_id").eq("id", clienteId).maybeSingle();
+  if (!cli?.relatorio_id) throw new ErroMeta("Esta cliente não tem relatório vinculado na Carteira (é de lá que vem a conta de anúncio).");
+  const { data: rel } = await supabase.from("relatorios").select("ad_account_id, meta_token, agencia_id").eq("id", cli.relatorio_id).maybeSingle();
+  if (!rel?.ad_account_id) throw new ErroMeta("O relatório da cliente não tem conta de anúncio.");
+  let token = rel.meta_token as string | null;
+  if (!token) {
+    const { data: con } = await supabase.from("relatorios_conexoes").select("meta_token").eq("agencia_id", rel.agencia_id).not("meta_token", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    token = con?.meta_token || null;
+  }
+  if (!token) throw new ErroMeta("Sem acesso ao Meta para esta conta. Conecte o Facebook nos Relatórios.");
+  const act = String(rel.ad_account_id).startsWith("act_") ? String(rel.ad_account_id) : `act_${rel.ad_account_id}`;
+  return { cliente: cli, token, act };
+}
+
+/** Lê o "modelo da conta": último anúncio de WhatsApp (página, Instagram, boas-vindas, endereço). */
+export async function contextoConta(token: string, act: string): Promise<Contexto> {
+  const filtro = encodeURIComponent(JSON.stringify([{ field: "ad.effective_status", operator: "IN", value: ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED"] }]));
+  const ads = (await get(`${act}/ads?fields=created_time,creative{object_story_spec,degrees_of_freedom_spec},adset{targeting,promoted_object}&filtering=${filtro}&limit=60`, token)).data || [];
+  ads.sort((a: any, b: any) => String(b.created_time).localeCompare(String(a.created_time)));
+  const wpp = ads.find((a: any) => a.creative?.object_story_spec?.video_data?.call_to_action?.type === "WHATSAPP_MESSAGE"
+    || a.creative?.object_story_spec?.link_data?.call_to_action?.type === "WHATSAPP_MESSAGE");
+  const qualquer = wpp || ads.find((a: any) => a.creative?.object_story_spec?.page_id);
+
+  let pageId: string | null = qualquer?.creative?.object_story_spec?.page_id || qualquer?.adset?.promoted_object?.page_id || null;
+  let igId: string | null = qualquer?.creative?.object_story_spec?.instagram_user_id || null;
+  if (!pageId) {
+    const pages = (await get(`${act}/promote_pages?fields=id,name,instagram_business_account&limit=5`, token)).data || [];
+    pageId = pages[0]?.id || null;
+    igId = igId || pages[0]?.instagram_business_account?.id || null;
+  }
+  if (!pageId) throw new ErroMeta("Não encontrei a página do Facebook ligada a esta conta de anúncio.");
+  if (!igId) {
+    try { igId = (await get(`${pageId}?fields=instagram_business_account`, token)).instagram_business_account?.id || null; } catch { /* sem IG */ }
+  }
+  let igUsername: string | null = null;
+  if (igId) { try { igUsername = (await get(`${igId}?fields=username`, token)).username || null; } catch { /* segue */ } }
+
+  const spec = wpp?.creative?.object_story_spec;
+  const boasVindas = spec?.video_data?.page_welcome_message || spec?.link_data?.page_welcome_message || null;
+  const local = wpp?.adset?.targeting?.geo_locations?.custom_locations?.[0] || null;
+  return { token, act, pageId, igId, igUsername, boasVindas, dof: wpp?.creative?.degrees_of_freedom_spec || null, local, modelo: !!wpp };
+}
+
+/** Sobe um vídeo do Drive para a conta de anúncio (em partes) e devolve o ID do vídeo no Meta. */
+export async function subirVideo(supabase: SupabaseClient, agenciaMaeId: string, ctx: Contexto, criativo: any): Promise<string> {
+  const ja = criativo.meta_videos?.[ctx.act];
+  if (ja) return ja;
+  if (!String(criativo.mime || "").startsWith("video/")) throw new ErroMeta(`"${criativo.nome}" não é vídeo.`);
+  const tamanho = Number(criativo.tamanho) || 0;
+  if (!tamanho) throw new ErroMeta(`Não sei o tamanho de "${criativo.nome}". Sincronize a pasta de novo.`);
+  const gtoken = await tokenDrive(supabase, agenciaMaeId);
+
+  const ini = await post(`${ctx.act}/advideos`, ctx.token, { upload_phase: "start", file_size: String(tamanho) });
+  const sessao = ini.upload_session_id;
+  let inicio = Number(ini.start_offset), fim = Number(ini.end_offset);
+  while (inicio < fim) {
+    const pedaco = await baixarTrecho(gtoken, criativo.drive_file_id, inicio, fim - 1);
+    const fd = new FormData();
+    fd.set("upload_phase", "transfer");
+    fd.set("upload_session_id", sessao);
+    fd.set("start_offset", String(inicio));
+    fd.set("video_file_chunk", new Blob([pedaco]), criativo.nome || "video.mp4");
+    const r = await fetch(`${META}/${ctx.act}/advideos`, { method: "POST", headers: { Authorization: `Bearer ${ctx.token}` }, body: fd, signal: AbortSignal.timeout(120000) });
+    const j = await r.json();
+    if (j.error) throw new ErroMeta(traduzir(j.error), j.error);
+    inicio = Number(j.start_offset); fim = Number(j.end_offset);
+  }
+  await post(`${ctx.act}/advideos`, ctx.token, { upload_phase: "finish", upload_session_id: sessao, title: (criativo.nome || "video").replace(/\.[^.]+$/, "") });
+  const videoId = String(ini.video_id);
+  await supabase.from("criativos").update({ meta_videos: { ...(criativo.meta_videos || {}), [ctx.act]: videoId }, updated_at: new Date().toISOString() }).eq("id", criativo.id);
+  return videoId;
+}
+
+/** Capa do vídeo (o Meta exige uma imagem no anúncio de vídeo). Espera o processamento por até tentativas×5s. */
+export async function capaDoVideo(ctx: Contexto, videoId: string, reserva: string | null, tentativas = 8): Promise<string | null> {
+  for (let i = 0; i < tentativas; i++) {
+    if (i) await new Promise(r => setTimeout(r, 5000));
+    try {
+      const v = await get(`${videoId}?fields=status,thumbnails{uri,is_preferred}`, ctx.token);
+      const th = v.thumbnails?.data || [];
+      const uri = (th.find((t: any) => t.is_preferred) || th[0])?.uri;
+      if (uri) return uri;
+    } catch { /* processando */ }
+  }
+  return reserva;
+}
+
+/** Públicos quentes da conta: reaproveita os existentes (ENGAJOU/365/PQ/VV); se não houver, cria o ENGAJOU 365D do Instagram. */
+export async function publicosQuentes(ctx: Contexto): Promise<{ id: string; name: string }[]> {
+  const lista = (await get(`${ctx.act}/customaudiences?fields=id,name,subtype&limit=200`, ctx.token)).data || [];
+  const quentes = lista.filter((a: any) => /engajou|365|\bpq\b|pq |vv /i.test(a.name || ""));
+  if (quentes.length) return quentes.slice(0, 6).map((a: any) => ({ id: a.id, name: a.name }));
+  if (!ctx.igId) throw new ErroMeta("A conta não tem público quente e não achei o Instagram para criar o ENGAJOU 365D.");
+  const criado = await post(`${ctx.act}/customaudiences`, ctx.token, {
+    name: "ENGAJOU 365D",
+    prefill: true,
+    rule: {
+      inclusions: {
+        operator: "or",
+        rules: [{ event_sources: [{ id: ctx.igId, type: "ig_business" }], retention_seconds: 31536000, filter: { operator: "and", filters: [{ field: "event", operator: "eq", value: "ig_business_profile_all" }] } }],
+      },
+    },
+  });
+  return [{ id: criado.id, name: "ENGAJOU 365D" }];
+}
+
+export type Pedido = {
+  tipo: "wpp" | "perfil";
+  publico: "frio" | "quente";
+  orcamentoDia: number; // R$ por conjunto
+  idadeMin: number; idadeMax: number; raioKm: number; endereco?: string | null;
+  conjuntos: { tema: string; anuncios: { criativo: any; videoId: string; capa: string | null }[] }[];
+};
+
+const dataCurta = () => {
+  const d = new Date(Date.now() - 3 * 3600e3);
+  return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+const up = (s: string) => (s || "").trim().toUpperCase();
+
+/** Cria campanha + conjuntos + anúncios, tudo PAUSADO, com os nomes no padrão. */
+export async function criarCampanha(ctx: Contexto, p: Pedido) {
+  const ehWpp = p.tipo === "wpp";
+  const nomeCampanha = ehWpp ? `[ABO][ENG][WPP][${dataCurta()}]` : `[ABO][TFG][ACESSAR PERFIL][${dataCurta()}]`;
+
+  // Localização: endereço do modelo da conta, com o raio escolhido; ou o endereço informado
+  let custom: any;
+  if (p.endereco) custom = { address_string: p.endereco, radius: p.raioKm, distance_unit: "kilometer", country: "BR" };
+  else if (ctx.local) {
+    const { latitude, longitude, name, address_string } = ctx.local;
+    custom = latitude && longitude ? { latitude, longitude, name: name || address_string, radius: p.raioKm, distance_unit: "kilometer" } : { address_string, radius: p.raioKm, distance_unit: "kilometer", country: "BR" };
+  } else throw new ErroMeta("Informe o endereço da clínica (a conta não tem anúncio anterior para copiar o endereço).");
+
+  const quentes = p.publico === "quente" ? await publicosQuentes(ctx) : [];
+  const segmentacao = (): any => ({
+    age_min: p.idadeMin, age_max: p.idadeMax, genders: [2],
+    geo_locations: { custom_locations: [custom], location_types: ["home", "recent"] },
+    ...(p.publico === "quente" ? { custom_audiences: quentes.map(q => ({ id: q.id })) } : { flexible_spec: [{ interests: INTERESSES_BASE }] }),
+    publisher_platforms: ["instagram"],
+    instagram_positions: ehWpp ? ["stream", "story", "reels", "explore_home"] : ["stream", "story", "reels"],
+    device_platforms: ["mobile"],
+    targeting_automation: { advantage_audience: 0 },
+  });
+
+  const camp = await post(`${ctx.act}/campaigns`, ctx.token, {
+    name: nomeCampanha, objective: ehWpp ? "OUTCOME_ENGAGEMENT" : "OUTCOME_TRAFFIC", status: "PAUSED",
+    special_ad_categories: [], buying_type: "AUCTION", is_adset_budget_sharing_enabled: false,
+  });
+
+  const criados: { conjunto: string; conjuntoId: string; anuncios: { nome: string; id: string }[] }[] = [];
+  for (const c of p.conjuntos) {
+    const nomeConj = p.publico === "quente" ? `[PUBQUENTE][${up(c.tema)}]` : `[ESTETICA][MULHERES][${up(c.tema)}]`;
+    const conj = await post(`${ctx.act}/adsets`, ctx.token, {
+      name: nomeConj, campaign_id: camp.id, status: "PAUSED",
+      daily_budget: String(Math.round(p.orcamentoDia * 100)),
+      billing_event: "IMPRESSIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+      optimization_goal: ehWpp ? "CONVERSATIONS" : "PROFILE_VISIT",
+      destination_type: ehWpp ? "WHATSAPP" : "INSTAGRAM_PROFILE",
+      promoted_object: { page_id: ctx.pageId },
+      targeting: segmentacao(),
+      ...(ehWpp ? { attribution_spec: [{ event_type: "CLICK_THROUGH", window_days: 7 }] } : {}),
+    });
+    const anuncios: { nome: string; id: string }[] = [];
+    let n = 1;
+    for (const a of c.anuncios) {
+      const capa = a.capa || await capaDoVideo(ctx, a.videoId, a.criativo.thumb_url || null, 1);
+      const cta = ehWpp
+        ? { type: "WHATSAPP_MESSAGE", value: { app_destination: "WHATSAPP", link: "https://api.whatsapp.com/send" } }
+        : { type: "VIEW_INSTAGRAM_PROFILE", value: { link: `http://instagram.com/${ctx.igUsername || ""}`, link_format: "VIDEO_LPP" } };
+      const video_data: any = { video_id: a.videoId, message: a.criativo.legenda || "", call_to_action: cta };
+      if (capa) video_data.image_url = capa;
+      if (a.criativo.titulo) video_data.title = a.criativo.titulo;
+      if (ehWpp && ctx.boasVindas) video_data.page_welcome_message = ctx.boasVindas;
+      const creative = await post(`${ctx.act}/adcreatives`, ctx.token, {
+        name: `AD${n} - ${up(c.tema)}`,
+        object_story_spec: { page_id: ctx.pageId, ...(ctx.igId ? { instagram_user_id: ctx.igId } : {}), video_data },
+        degrees_of_freedom_spec: ctx.dof || { creative_features_spec: { standard_enhancements: { enroll_status: "OPT_OUT" } } },
+      });
+      const nomeAd = `AD${n} - ${up(c.tema)}`;
+      const ad = await post(`${ctx.act}/ads`, ctx.token, { name: nomeAd, adset_id: conj.id, creative: { creative_id: creative.id }, status: "PAUSED" });
+      anuncios.push({ nome: nomeAd, id: ad.id });
+      n++;
+    }
+    criados.push({ conjunto: nomeConj, conjuntoId: conj.id, anuncios });
+  }
+  return { campanhaId: camp.id as string, nomeCampanha, conjuntos: criados, publicosQuentes: quentes };
+}

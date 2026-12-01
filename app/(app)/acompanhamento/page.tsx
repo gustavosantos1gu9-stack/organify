@@ -10,6 +10,7 @@ import {
 import { Search, Settings, Sparkles, Copy, Check, X, Plus, ExternalLink, CalendarClock, ClipboardList, MessageSquare, Target, Gauge, Headphones } from "lucide-react";
 import { ETAPAS_PADRAO, PADRAO_ATENDIMENTO_PADRAO } from "@/lib/padrao-atendimento";
 import QualidadePublicos from "@/components/performance/QualidadePublicos";
+import CriativosCampanhas from "@/components/acompanhamento/CriativosCampanhas";
 
 interface Cliente {
   id: string; nome: string; status: string | null; gestor: string | null; escala_jornada: string | null;
@@ -410,6 +411,8 @@ function Ficha(props: {
           <MensagemSemanal c={c} k={k} agId={agId} usuario={usuario} tarefas={props.tarefas} faixas={faixas} setMensagens={props.setMensagens} />
 
           <AtendimentoCliente c={c} a={a} agId={agId} onAcomp={props.onAcomp} />
+
+          <CriativosCampanhas clienteId={c.id} driveUrl={a.drive_url || null} />
 
           {/* Linha do tempo */}
           <section className="ac-card">

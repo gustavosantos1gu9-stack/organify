@@ -13,9 +13,33 @@ const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET!;
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://www.salxconvert.com.br";
 const REDIRECT_URI = `${APP_URL}/api/auth/google/financas/callback`;
 
+async function conectarDrive(code: string | null) {
+  const volta = (q: string) => NextResponse.redirect(`${APP_URL}/acompanhamento?drive=${q}`);
+  if (!code) return volta("erro");
+  try {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code, client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET, redirect_uri: REDIRECT_URI, grant_type: "authorization_code" }),
+    });
+    const tokens = await tokenRes.json();
+    if (!tokens.refresh_token) return volta("sem_permissao");
+    const user = await (await fetch("https://www.googleapis.com/oauth2/v2/userinfo", { headers: { Authorization: `Bearer ${tokens.access_token}` } })).json().catch(() => ({}));
+    const { data: mae } = await supabase.from("agencias").select("id").is("parent_id", null).limit(1).single();
+    if (!mae?.id) return volta("erro");
+    await supabase.from("drive_conexoes").upsert({ agencia_id: mae.id, refresh_token: tokens.refresh_token, email: user?.email || null, updated_at: new Date().toISOString() }, { onConflict: "agencia_id" });
+    return volta("ok");
+  } catch (e: any) {
+    console.error("[drive/callback]", e?.message);
+    return volta("erro");
+  }
+}
+
 export async function GET(req: NextRequest) {
   try {
     const code = req.nextUrl.searchParams.get("code");
+    // Conexão do Google Drive (criativos) usa este mesmo retorno, identificada pelo state
+    if (req.nextUrl.searchParams.get("state") === "drive") return conectarDrive(code);
     if (!code) return NextResponse.redirect(`${APP_URL}/financas?error=missing_code`);
 
     // Exchange code for tokens
