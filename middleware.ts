@@ -17,6 +17,7 @@ const PUBLIC_PATHS = [
   "/api/auth/",
   "/reconectar/",
   "/api/reconexao/",
+  "/api/campanhas/teste",
   "/privacidade",
   "/exclusao-de-dados",
 ];

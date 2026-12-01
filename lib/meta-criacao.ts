@@ -238,6 +238,8 @@ export type Pedido = {
   endereco?: string | null; cidade?: string | null;
   posicionamento: Posicionamento; advantage: boolean;
   conjuntos: { tema: string; anuncios: { criativo: any; videoId: string; capa: string | null }[] }[];
+  /** Teste interno: cria tudo pausado com [TESTE] no nome e apaga no final */
+  teste?: boolean;
 };
 
 /** Ponto central: endereço/cidade informados ou o endereço do último anúncio da conta. */
@@ -299,6 +301,28 @@ export async function estimarRaio(ctx: Contexto, o: { ehWpp: boolean; idadeMin: 
   return { raio: ult.raio, alcance: ult.alcance, faixa: 0, aviso: `Público pequeno: com ${ult.raio} km o alcance é ~${Math.round(ult.alcance / 1000)} mil. Considere abrir a idade ou ligar o Advantage+.`, tabela };
 }
 
+/** Apaga a campanha (com conjuntos e anúncios) e os criativos soltos que foram criados. */
+async function apagarTudo(token: string, campanhaId: string, criativos: string[]) {
+  const del = (id: string) => fetch(`${META}/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }).catch(() => {});
+  await del(campanhaId);
+  await Promise.all(criativos.map(del));
+}
+
+/**
+ * Recursos do Advantage+ criativo, um a um (o pacote "standard_enhancements" foi descontinuado pelo Meta).
+ * Padrão Salx: tudo desligado. Se o anúncio modelo da conta tiver algum recurso individual, respeita o que estava nele.
+ */
+const RECURSOS_CRIATIVO = ["image_touchups", "inline_comment", "text_optimizations", "adapt_to_placement", "description_automation"];
+export function recursosCriativo(dofModelo: any): any {
+  const modelo = dofModelo?.creative_features_spec || {};
+  const spec: Record<string, { enroll_status: string }> = {};
+  for (const r of RECURSOS_CRIATIVO) {
+    const st = modelo[r]?.enroll_status;
+    spec[r] = { enroll_status: st === "OPT_IN" || st === "OPT_OUT" ? st : "OPT_OUT" };
+  }
+  return { creative_features_spec: spec };
+}
+
 const dataCurta = () => {
   const d = new Date(Date.now() - 3 * 3600e3);
   return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -310,7 +334,8 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
   const ehWpp = p.tipo === "wpp";
   if (!ctx.igId && (p.posicionamento !== "facebook" || !ehWpp)) throw new ErroMeta("Não encontrei o Instagram ligado a esta conta de anúncio. No Gerenciador de Negócios, conecte o Instagram da cliente à conta de anúncio e tente de novo. Nada foi criado.");
   if (!ehWpp && !ctx.igUsername) throw new ErroMeta("Não consegui ler o @ do Instagram da cliente para o botão \"Ver perfil\". Crie a de WhatsApp, ou peça para eu ajustar o acesso. Nada foi criado.");
-  const nomeCampanha = ehWpp ? `[ABO][ENG][WPP][${dataCurta()}]` : `[ABO][TFG][ACESSAR PERFIL][${dataCurta()}]`;
+  const nomeCampanha = (p.teste ? "[TESTE]" : "") + (ehWpp ? `[ABO][ENG][WPP][${dataCurta()}]` : `[ABO][TFG][ACESSAR PERFIL][${dataCurta()}]`);
+  const criativosCriados: string[] = [];
 
   // Localização: endereço/cidade informados ou o do último anúncio da conta, com o raio escolhido
   const custom = localCentral(ctx, { endereco: p.endereco, cidade: p.cidade }, p.raioKm);
@@ -353,8 +378,18 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       const creative = await post(`${ctx.act}/adcreatives`, ctx.token, {
         name: `AD${n} - ${up(c.tema)}`,
         object_story_spec: { page_id: ctx.pageId, ...(ctx.igId ? { instagram_user_id: ctx.igId } : {}), video_data },
-        degrees_of_freedom_spec: ctx.dof || { creative_features_spec: { standard_enhancements: { enroll_status: "OPT_OUT" } } },
+        degrees_of_freedom_spec: recursosCriativo(ctx.dof),
+      }).catch(async (e: any) => {
+        // Se o Meta recusar algum recurso do Advantage+ criativo, cria sem a lista (fica o padrão da conta)
+        if (e instanceof ErroMeta && /aprimoramento|enhancement|creative_features|degrees_of_freedom|recurso/i.test(`${e.message} ${JSON.stringify(e.detalhe || {})}`)) {
+          return post(`${ctx.act}/adcreatives`, ctx.token, {
+            name: `AD${n} - ${up(c.tema)}`,
+            object_story_spec: { page_id: ctx.pageId, ...(ctx.igId ? { instagram_user_id: ctx.igId } : {}), video_data },
+          });
+        }
+        throw e;
       });
+      criativosCriados.push(creative.id);
       const nomeAd = `AD${n} - ${up(c.tema)}`;
       const ad = await post(`${ctx.act}/ads`, ctx.token, { name: nomeAd, adset_id: conj.id, creative: { creative_id: creative.id }, status: "PAUSED" });
       anuncios.push({ nome: nomeAd, id: ad.id });
@@ -364,9 +399,10 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
   }
   } catch (e) {
     // Algo falhou depois de criar a campanha: apaga a campanha (e o que tiver dentro) para não sobrar campanha vazia
-    await fetch(`${META}/${camp.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${ctx.token}` }, signal: AbortSignal.timeout(30000) }).catch(() => {});
+    await apagarTudo(ctx.token, camp.id, criativosCriados);
     if (e instanceof ErroMeta) e.message = `${e.message} (A campanha incompleta foi apagada.)`;
     throw e;
   }
+  if (p.teste) await apagarTudo(ctx.token, camp.id, criativosCriados);
   return { campanhaId: camp.id as string, nomeCampanha, conjuntos: criados, publicosQuentes: quentes };
 }
