@@ -248,7 +248,7 @@ export function montarSegmentacao(o: {
     geo_locations: { custom_locations: [o.local], location_types: ["home", "recent"] },
     ...(o.publico === "quente" ? { custom_audiences: (o.quentes || []).map(q => ({ id: q.id })) } : { flexible_spec: [{ interests: INTERESSES_BASE }] }),
     publisher_platforms: [...(ig ? ["instagram"] : []), ...(fb ? ["facebook"] : [])],
-    ...(ig ? { instagram_positions: o.ehWpp ? ["stream", "story", "reels", "explore_home"] : ["stream", "story", "reels"] } : {}),
+    ...(ig ? { instagram_positions: o.ehWpp ? ["stream", "story", "reels", "explore", "explore_home"] : ["stream", "story", "reels"] } : {}),
     ...(fb ? { facebook_positions: ["feed", "story", "facebook_reels"] } : {}),
     device_platforms: ["mobile"],
     targeting_automation: { advantage_audience: o.advantage ? 1 : 0 },
