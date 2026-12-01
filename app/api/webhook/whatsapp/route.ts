@@ -197,28 +197,8 @@ export async function POST(req: NextRequest) {
             );
           }
 
-          // Alarme de desconexão: notificar grupo de leads do master
-          if (!conectado && (state === "close" || state === "logout")) {
-            try {
-              const { data: agFull } = await supabase.from("agencias")
-                .select("nome, grupo_notificacao_jid, parent_id").eq("id", ag.id).single();
-              // Buscar Evolution e grupo do master
-              const masterId = agFull?.parent_id || ag.id;
-              const { data: master } = await supabase.from("agencias")
-                .select("evolution_url, evolution_key, whatsapp_instancia, grupo_notificacao_jid")
-                .eq("id", masterId).single();
-              const grupoJid = master?.grupo_notificacao_jid || agFull?.grupo_notificacao_jid;
-              if (master?.evolution_url && master?.evolution_key && master?.whatsapp_instancia && grupoJid) {
-                const nomeCliente = agFull?.nome || instanciaName;
-                const msgAlerta = `⚠️ *Alerta: WhatsApp Desconectado*\n\nCliente: *${nomeCliente}*\nInstância: ${instanciaName}\nStatus: ${state}\n\nAcesse o painel para reconectar.`;
-                await fetch(`${master.evolution_url}/message/sendText/${master.whatsapp_instancia}`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", apikey: master.evolution_key },
-                  body: JSON.stringify({ number: grupoJid, text: msgAlerta }),
-                }).catch(() => {});
-              }
-            } catch {}
-          }
+          // (Removido) alarme imediato de "WhatsApp Desconectado" no grupo: quedas de segundos da reconexão
+          // automática enchiam o grupo. Desconexão real é tratada pelo heartbeat (aviso só após 24h sem mensagens).
 
           // Quando conectar, reconfigurar webhook + puxar histórico em background
           if (conectado) {
