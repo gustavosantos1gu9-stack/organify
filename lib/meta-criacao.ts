@@ -6,10 +6,9 @@ import { baixarTrecho, tokenDrive } from "@/lib/google-drive";
 
 const META = "https://graph.facebook.com/v21.0";
 
+// Padrão Salx do público frio: só o interesse Estética
 export const INTERESSES_BASE = [
   { id: "6003110046272", name: "Estética (filosofia)" },
-  { id: "664130153728886", name: "Cuidados com a pele (cosméticos)" },
-  { id: "6003135449040", name: "Cuidado pessoal (artigos de higiene)" },
 ];
 
 export type OpcaoPerfil = { pageId: string; pageNome: string | null; igId: string | null; igUsername: string | null; usadoNosAnuncios: boolean };
@@ -273,7 +272,8 @@ export function montarSegmentacao(o: {
     ...(ig ? { instagram_positions: ["stream", "story", "reels"] } : {}),
     ...(fb ? { facebook_positions: ["feed", "story", "facebook_reels"] } : {}),
     device_platforms: ["mobile"],
-    targeting_automation: { advantage_audience: o.advantage ? 1 : 0 },
+    // Advantage+ desligado: idade e gênero viram limites fixos (sem "individual_setting" o Meta trata como sugestão e mostra Advantage ligado)
+    targeting_automation: o.advantage ? { advantage_audience: 1 } : { advantage_audience: 0, individual_setting: { age: 0, gender: 0 } },
   };
 }
 
