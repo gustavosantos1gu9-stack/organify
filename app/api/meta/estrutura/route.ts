@@ -26,6 +26,7 @@ async function get(path: string, token: string) {
 
 export async function GET(req: NextRequest) {
   const ids = (new URL(req.url).searchParams.get("relatorio_ids") || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 10);
+  const incluirPausadas = new URL(req.url).searchParams.get("pausadas") === "1";
   if (!ids.length) return NextResponse.json({ error: "relatorio_ids obrigatório" }, { status: 400 });
   const { data: rels } = await supabase.from("relatorios").select("id, ad_account_id, meta_token, agencia_id").in("id", ids);
   const agencias = Array.from(new Set((rels || []).map((r: any) => r.agencia_id)));
@@ -41,8 +42,8 @@ export async function GET(req: NextRequest) {
     const act = String(rel.ad_account_id || "").startsWith("act_") ? rel.ad_account_id : `act_${rel.ad_account_id}`;
     try {
       if (!token || !rel.ad_account_id) throw new Error("sem token ou conta");
-      const filtro = encodeURIComponent(JSON.stringify([{ field: "effective_status", operator: "IN", value: ["ACTIVE"] }]));
-      const camps = (await get(`${act}/campaigns?fields=${CAMPOS_CAMPANHA}&filtering=${filtro}&limit=10`, token)).data || [];
+      const filtro = encodeURIComponent(JSON.stringify([{ field: "effective_status", operator: "IN", value: incluirPausadas ? ["ACTIVE", "PAUSED"] : ["ACTIVE"] }]));
+      const camps = (await get(`${act}/campaigns?fields=${CAMPOS_CAMPANHA},updated_time&filtering=${filtro}&limit=10`, token)).data || [];
       const dados = [];
       for (const c of camps) {
         const conjuntos = (await get(`${c.id}/adsets?fields=${CAMPOS_CONJUNTO}&limit=25`, token)).data || [];
