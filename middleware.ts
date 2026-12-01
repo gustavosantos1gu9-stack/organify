@@ -17,6 +17,8 @@ const PUBLIC_PATHS = [
   "/api/auth/",
   "/reconectar/",
   "/api/reconexao/",
+  "/privacidade",
+  "/exclusao-de-dados",
 ];
 
 function isPublicPath(pathname: string): boolean {
