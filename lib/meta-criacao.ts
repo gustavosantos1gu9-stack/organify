@@ -167,13 +167,77 @@ export async function publicosQuentes(ctx: Contexto): Promise<{ id: string; name
   return [{ id: criado.id, name: "ENGAJOU 365D" }];
 }
 
+export type Posicionamento = "instagram" | "facebook" | "ambos";
+export type Local = { endereco?: string | null; cidade?: string | null };
+
 export type Pedido = {
   tipo: "wpp" | "perfil";
   publico: "frio" | "quente";
   orcamentoDia: number; // R$ por conjunto
-  idadeMin: number; idadeMax: number; raioKm: number; endereco?: string | null;
+  idadeMin: number; idadeMax: number; raioKm: number;
+  endereco?: string | null; cidade?: string | null;
+  posicionamento: Posicionamento; advantage: boolean;
   conjuntos: { tema: string; anuncios: { criativo: any; videoId: string; capa: string | null }[] }[];
 };
+
+/** Ponto central: endereço/cidade informados ou o endereço do último anúncio da conta. */
+export function localCentral(ctx: Contexto, l: Local, raioKm: number): any {
+  const end = [l.endereco, l.cidade].map(s => (s || "").trim()).filter(Boolean).join(", ");
+  if (end) return { address_string: end, radius: raioKm, distance_unit: "kilometer", country: "BR" };
+  if (ctx.local) {
+    const { latitude, longitude, name, address_string } = ctx.local;
+    return latitude && longitude
+      ? { latitude, longitude, name: name || address_string, radius: raioKm, distance_unit: "kilometer" }
+      : { address_string, radius: raioKm, distance_unit: "kilometer", country: "BR" };
+  }
+  throw new ErroMeta("Informe o endereço e a cidade da clínica (a conta não tem anúncio anterior para copiar o endereço).");
+}
+
+/** Segmentação no padrão Salx (mulheres, idade, local, interesses ou público quente, posicionamento, Advantage+). */
+export function montarSegmentacao(o: {
+  ehWpp: boolean; publico: "frio" | "quente"; idadeMin: number; idadeMax: number; local: any;
+  quentes?: { id: string }[]; posicionamento: Posicionamento; advantage: boolean;
+}): any {
+  const ig = o.posicionamento !== "facebook" || !o.ehWpp; // acessar perfil é sempre Instagram
+  const fb = o.ehWpp && o.posicionamento !== "instagram";
+  return {
+    // Advantage+ ligado: idade vira sugestão (o Meta exige 18–65 nos controles)
+    ...(o.advantage ? { age_min: 18, age_max: 65, age_range: [o.idadeMin, o.idadeMax] } : { age_min: o.idadeMin, age_max: o.idadeMax }),
+    genders: [2],
+    geo_locations: { custom_locations: [o.local], location_types: ["home", "recent"] },
+    ...(o.publico === "quente" ? { custom_audiences: (o.quentes || []).map(q => ({ id: q.id })) } : { flexible_spec: [{ interests: INTERESSES_BASE }] }),
+    publisher_platforms: [...(ig ? ["instagram"] : []), ...(fb ? ["facebook"] : [])],
+    ...(ig ? { instagram_positions: o.ehWpp ? ["stream", "story", "reels", "explore_home"] : ["stream", "story", "reels"] } : {}),
+    ...(fb ? { facebook_positions: ["feed", "story", "facebook_reels"] } : {}),
+    device_platforms: ["mobile"],
+    targeting_automation: { advantage_audience: o.advantage ? 1 : 0 },
+  };
+}
+
+const RAIOS = [3, 5, 7, 10, 12, 15, 20];
+const FAIXAS = [100000, 80000, 60000, 40000];
+
+/**
+ * Raio pelo tamanho do público FRIO: o menor raio (até 20 km) que chega em 100 mil pessoas;
+ * em cidade pequena, o menor que chega em 80 mil, 60 mil ou 40 mil. Se nem 20 km chega em 40 mil, usa 20 km e avisa.
+ */
+export async function estimarRaio(ctx: Contexto, o: { ehWpp: boolean; idadeMin: number; idadeMax: number; local: Local; posicionamento: Posicionamento; advantage: boolean }) {
+  const tabela: { raio: number; alcance: number }[] = [];
+  for (const raio of RAIOS) {
+    const seg = montarSegmentacao({ ehWpp: o.ehWpp, publico: "frio", idadeMin: o.idadeMin, idadeMax: o.idadeMax, local: localCentral(ctx, o.local, raio), posicionamento: o.posicionamento, advantage: o.advantage });
+    const r = await get(`${ctx.act}/reachestimate?targeting_spec=${encodeURIComponent(JSON.stringify(seg))}`, ctx.token);
+    const d = r.data || r;
+    const alcance = Math.round(((Number(d.users_lower_bound) || 0) + (Number(d.users_upper_bound) || Number(d.users) || 0)) / 2) || Number(d.users) || 0;
+    tabela.push({ raio, alcance });
+    if (alcance >= FAIXAS[0]) break; // já chegou em 100 mil: não precisa abrir mais
+  }
+  for (const alvo of FAIXAS) {
+    const ok = tabela.find(t => t.alcance >= alvo);
+    if (ok) return { raio: ok.raio, alcance: ok.alcance, faixa: alvo, aviso: alvo < FAIXAS[0] ? `Cidade menor: ${ok.raio} km chega em ~${Math.round(ok.alcance / 1000)} mil (não alcança 100 mil até 20 km).` : null, tabela };
+  }
+  const ult = tabela[tabela.length - 1];
+  return { raio: ult.raio, alcance: ult.alcance, faixa: 0, aviso: `Público pequeno: com ${ult.raio} km o alcance é ~${Math.round(ult.alcance / 1000)} mil. Considere abrir a idade ou ligar o Advantage+.`, tabela };
+}
 
 const dataCurta = () => {
   const d = new Date(Date.now() - 3 * 3600e3);
@@ -184,26 +248,15 @@ const up = (s: string) => (s || "").trim().toUpperCase();
 /** Cria campanha + conjuntos + anúncios, tudo PAUSADO, com os nomes no padrão. */
 export async function criarCampanha(ctx: Contexto, p: Pedido) {
   const ehWpp = p.tipo === "wpp";
-  if (!ctx.igId) throw new ErroMeta("Não encontrei o Instagram ligado a esta conta de anúncio. No Gerenciador de Negócios, conecte o Instagram da cliente à conta de anúncio e tente de novo. Nada foi criado.");
+  if (!ctx.igId && (p.posicionamento !== "facebook" || !ehWpp)) throw new ErroMeta("Não encontrei o Instagram ligado a esta conta de anúncio. No Gerenciador de Negócios, conecte o Instagram da cliente à conta de anúncio e tente de novo. Nada foi criado.");
   const nomeCampanha = ehWpp ? `[ABO][ENG][WPP][${dataCurta()}]` : `[ABO][TFG][ACESSAR PERFIL][${dataCurta()}]`;
 
-  // Localização: endereço do modelo da conta, com o raio escolhido; ou o endereço informado
-  let custom: any;
-  if (p.endereco) custom = { address_string: p.endereco, radius: p.raioKm, distance_unit: "kilometer", country: "BR" };
-  else if (ctx.local) {
-    const { latitude, longitude, name, address_string } = ctx.local;
-    custom = latitude && longitude ? { latitude, longitude, name: name || address_string, radius: p.raioKm, distance_unit: "kilometer" } : { address_string, radius: p.raioKm, distance_unit: "kilometer", country: "BR" };
-  } else throw new ErroMeta("Informe o endereço da clínica (a conta não tem anúncio anterior para copiar o endereço).");
-
+  // Localização: endereço/cidade informados ou o do último anúncio da conta, com o raio escolhido
+  const custom = localCentral(ctx, { endereco: p.endereco, cidade: p.cidade }, p.raioKm);
   const quentes = p.publico === "quente" ? await publicosQuentes(ctx) : [];
-  const segmentacao = (): any => ({
-    age_min: p.idadeMin, age_max: p.idadeMax, genders: [2],
-    geo_locations: { custom_locations: [custom], location_types: ["home", "recent"] },
-    ...(p.publico === "quente" ? { custom_audiences: quentes.map(q => ({ id: q.id })) } : { flexible_spec: [{ interests: INTERESSES_BASE }] }),
-    publisher_platforms: ["instagram"],
-    instagram_positions: ehWpp ? ["stream", "story", "reels", "explore_home"] : ["stream", "story", "reels"],
-    device_platforms: ["mobile"],
-    targeting_automation: { advantage_audience: 0 },
+  const segmentacao = (): any => montarSegmentacao({
+    ehWpp, publico: p.publico, idadeMin: p.idadeMin, idadeMax: p.idadeMax, local: custom, quentes,
+    posicionamento: p.posicionamento, advantage: p.advantage,
   });
 
   const camp = await post(`${ctx.act}/campaigns`, ctx.token, {

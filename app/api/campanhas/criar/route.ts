@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { acessoDaCliente, capaDoVideo, contextoConta, criarCampanha, ErroMeta, Pedido, subirVideo } from "@/lib/meta-criacao";
+import { acessoDaCliente, capaDoVideo, contextoConta, criarCampanha, ErroMeta, estimarRaio, Pedido, Posicionamento, subirVideo } from "@/lib/meta-criacao";
 
 // Criação de campanha no padrão Salx, em 3 passos chamados pela ficha da cliente:
 //  acao "contexto" → lê o modelo da conta (página, Instagram, endereço)
@@ -37,7 +37,20 @@ export async function POST(req: NextRequest) {
         endereco: ctx.local?.address_string || ctx.local?.name || null,
         raio_modelo_km: ctx.local ? Math.round((ctx.local.distance_unit === "mile" ? Number(ctx.local.radius) * 1.609 : Number(ctx.local.radius)) || 0) : null,
         tem_boas_vindas: !!ctx.boasVindas,
+        tem_instagram: !!ctx.igId,
       });
+    }
+
+    if (acao === "estimar") {
+      const ctx = await contextoConta(token, act);
+      const r = await estimarRaio(ctx, {
+        ehWpp: body.tipo !== "perfil",
+        idadeMin: Math.max(18, Number(body.idade_min) || 24), idadeMax: Math.min(65, Number(body.idade_max) || 55),
+        local: { endereco: body.endereco || null, cidade: body.cidade || null },
+        posicionamento: (["instagram", "facebook", "ambos"].includes(body.posicionamento) ? body.posicionamento : "instagram") as Posicionamento,
+        advantage: !!body.advantage,
+      });
+      return NextResponse.json(r);
     }
 
     if (acao === "video") {
@@ -69,8 +82,11 @@ export async function POST(req: NextRequest) {
         orcamentoDia: Math.max(6, Number(body.orcamento_dia) || 10),
         idadeMin: Math.max(18, Number(body.idade_min) || 24),
         idadeMax: Math.min(65, Number(body.idade_max) || 55),
-        raioKm: Math.min(80, Math.max(1, Number(body.raio_km) || 5)),
+        raioKm: Math.min(20, Math.max(1, Number(body.raio_km) || 5)),
         endereco: body.endereco || null,
+        cidade: body.cidade || null,
+        posicionamento: (["instagram", "facebook", "ambos"].includes(body.posicionamento) ? body.posicionamento : "instagram") as Posicionamento,
+        advantage: !!body.advantage,
         conjuntos: conjuntosIn.map(c => ({
           tema: c.tema || "GERAL",
           anuncios: c.criativo_ids.map(id => { const cr = porId.get(id)!; return { criativo: cr, videoId: cr.meta_videos[act], capa: cr.meta_videos[`${act}:capa`] || null }; }),

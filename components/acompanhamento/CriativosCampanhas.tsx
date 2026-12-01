@@ -43,8 +43,13 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
   const [tipo, setTipo] = useState("wpp-frio");
   const [orc, setOrc] = useState(10);
   const [idade, setIdade] = useState<[number, number]>([24, 55]);
-  const [raio, setRaio] = useState(5);
+  const [raio, setRaio] = useState(10);
   const [endereco, setEndereco] = useState("");
+  const [cidade, setCidade] = useState("");
+  const [posicionamento, setPosicionamento] = useState<"instagram" | "facebook" | "ambos">("instagram");
+  const [advantage, setAdvantage] = useState(false);
+  const [estimativa, setEstimativa] = useState<{ raio: number; alcance: number; aviso: string | null } | null>(null);
+  const [estimando, setEstimando] = useState(false);
   const [ctx, setCtx] = useState<any>(null);
   const [progresso, setProgresso] = useState("");
   const [criando, setCriando] = useState(false);
@@ -103,9 +108,23 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
     try {
       const c = await api("/api/campanhas/criar", { acao: "contexto", cliente_id: clienteId });
       setCtx(c);
-      if (c.raio_modelo_km) setRaio(c.raio_modelo_km);
+      if (c.raio_modelo_km) setRaio(Math.min(20, c.raio_modelo_km));
     } catch (e: any) { setAviso(e.message); }
   };
+
+  // Raio pelo tamanho do público frio (100 mil; cidade pequena 40–80 mil; máx. 20 km). Público quente usa o mesmo raio.
+  const calcularRaio = async () => {
+    setEstimando(true); setAviso("");
+    try {
+      const r = await api("/api/campanhas/criar", {
+        acao: "estimar", cliente_id: clienteId, tipo: tipoCamp, idade_min: idade[0], idade_max: idade[1],
+        endereco: endereco || null, cidade: cidade || null, posicionamento, advantage,
+      });
+      setEstimativa(r); setRaio(r.raio);
+    } catch (e: any) { setAviso(e.message); }
+    setEstimando(false);
+  };
+  const semEndereco = ctx && !ctx.endereco && !(endereco.trim() && cidade.trim());
 
   const criar = async () => {
     if (!ctx) return;
@@ -120,7 +139,8 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
       setProgresso("Criando campanha, conjuntos e anúncios (pausados)…");
       const r = await api("/api/campanhas/criar", {
         acao: "criar", cliente_id: clienteId, tipo: tipoCamp, publico, orcamento_dia: orc,
-        idade_min: idade[0], idade_max: idade[1], raio_km: raio, endereco: ctx.endereco ? null : (endereco || null),
+        idade_min: idade[0], idade_max: idade[1], raio_km: raio, endereco: endereco || null, cidade: cidade || null,
+        posicionamento, advantage,
         conjuntos: conjuntos.map(c => ({ tema: c.tema, criativo_ids: c.itens.map(i => i.id) })),
       });
       setResultado(r);
@@ -200,7 +220,28 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
               </span>
             </label>
             <label>Raio (km)
-              <input type="number" min={1} max={80} value={raio} onChange={e => setRaio(Number(e.target.value))} />
+              <input type="number" min={1} max={20} value={raio} onChange={e => { setRaio(Number(e.target.value)); setEstimativa(null); }} />
+            </label>
+          </div>
+          <div className="ac-form g4">
+            <label>Posicionamento
+              <select value={tipoCamp === "perfil" ? "instagram" : posicionamento} disabled={tipoCamp === "perfil"} onChange={e => { setPosicionamento(e.target.value as any); setEstimativa(null); }}>
+                <option value="instagram">Só Instagram</option>
+                <option value="facebook">Só Facebook</option>
+                <option value="ambos">Instagram + Facebook</option>
+              </select>
+            </label>
+            <label>Advantage+ público
+              <select value={advantage ? "1" : "0"} onChange={e => { setAdvantage(e.target.value === "1"); setEstimativa(null); }}>
+                <option value="0">Desligado</option>
+                <option value="1">Ligado (idade vira sugestão)</option>
+              </select>
+            </label>
+            <label>Endereço da clínica
+              <input value={endereco} onChange={e => { setEndereco(e.target.value); setEstimativa(null); }} placeholder={ctx?.endereco ? "Usar o do último anúncio" : "Rua, número, bairro"} />
+            </label>
+            <label>Cidade/UF
+              <input value={cidade} onChange={e => { setCidade(e.target.value); setEstimativa(null); }} placeholder={ctx?.endereco ? "Usar o do último anúncio" : "Ex.: São Roque, SP"} />
             </label>
           </div>
 
@@ -211,7 +252,11 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
                 ↳ {publico === "quente" ? `[PUBQUENTE][${c.tema}]` : `[ESTETICA][MULHERES][${c.tema}]`} · R$ {orc}/dia · {c.itens.length} anúncio(s): {c.itens.map((x, j) => `AD${j + 1}`).join(", ")}
               </div>
             ))}
-            <small>Só mulheres, {idade[0]}–{idade[1]} anos, {raio} km, só Instagram{publico === "frio" ? ", interesses de estética e cuidados com a pele" : ", públicos quentes da conta (cria o ENGAJOU 365D se não existir)"}. Tudo é criado <b>pausado</b>.</small>
+            <small>
+              Só mulheres, {idade[0]}–{idade[1]} anos{advantage ? " (sugestão, Advantage+ ligado)" : ""}, {raio} km,{" "}
+              {tipoCamp === "perfil" || posicionamento === "instagram" ? "só Instagram" : posicionamento === "facebook" ? "só Facebook" : "Instagram + Facebook"}
+              {publico === "frio" ? ", interesses de estética e cuidados com a pele" : ", públicos quentes da conta (cria o ENGAJOU 365D se não existir), com o raio do público frio"}. Tudo é criado <b>pausado</b>.
+            </small>
           </div>
 
           {!ctx ? (
@@ -223,15 +268,22 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
                 {ctx.modelo ? "copiando página, mensagem de boas-vindas e endereço do último anúncio de WhatsApp" : "conta sem anúncio de WhatsApp anterior"}
                 {ctx.endereco ? ` · endereço: ${ctx.endereco}` : ""}
               </p>
-              {!ctx.endereco && (
-                <div className="ac-form g1">
-                  <label>Endereço da clínica
-                    <input value={endereco} onChange={e => setEndereco(e.target.value)} placeholder="Rua, número, cidade, estado" />
-                  </label>
-                </div>
-              )}
+              {semEndereco && <p className="ac-aviso">Esta conta não tem anúncio anterior: preencha o endereço e a cidade da clínica.</p>}
+              {!ctx.tem_instagram && <p className="ac-aviso">Instagram não encontrado na conta. Para rodar no Instagram, ligue o Instagram da cliente à conta de anúncio no Gerenciador de Negócios.</p>}
+              <div className="cc-raio">
+                <button className="ac-btn claro" onClick={calcularRaio} disabled={estimando || criando || !!semEndereco}>
+                  {estimando ? "Calculando alcance…" : "Calcular raio pelo público"}
+                </button>
+                {estimativa && (
+                  <span>
+                    <b>{estimativa.raio} km · ~{Math.round(estimativa.alcance / 1000)} mil pessoas</b>
+                    {estimativa.aviso ? ` · ${estimativa.aviso}` : " · meta de 100 mil atingida"}
+                  </span>
+                )}
+                {!estimativa && <span>Meta: 100 mil pessoas no público frio (cidade pequena: 40–80 mil), raio máximo 20 km.</span>}
+              </div>
               {pendencias > 0 && <p className="ac-aviso">{pendencias} vídeo(s) marcado(s) sem legenda.</p>}
-              <button className="ac-btn" onClick={criar} disabled={criando || pendencias > 0 || (!ctx.endereco && !endereco.trim())}>
+              <button className="ac-btn" onClick={criar} disabled={criando || pendencias > 0 || !!semEndereco}>
                 <Rocket size={13} /> {criando ? "Criando…" : "Criar campanha pausada"}
               </button>
             </>

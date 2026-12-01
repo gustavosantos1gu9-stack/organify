@@ -1541,6 +1541,8 @@ input[type="checkbox"], input[type="radio"] { height: auto; accent-color: var(--
 .cc-resumo b { color: #0A1826; }
 .cc-resumo small { color: var(--ink3); margin-top: 4px; }
 .cc-ctx { font-size: 12px; color: #144E73; margin: 0 0 10px; }
+.cc-raio { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12px; color: #144E73; }
+.cc-raio b { color: #0A1826; font-variant-numeric: tabular-nums; }
 .cc-ok { margin-top: 12px; background: #E3F2EC; color: #1E6B52; border-radius: 12px; padding: 10px 12px; font-size: 12px; display: grid; gap: 3px; }
 .cc-hist { margin-top: 14px; font-size: 12px; color: var(--ink3); display: grid; gap: 3px; }
 @media (max-width: 900px) { .cc-legenda { margin-left: 0; } }
