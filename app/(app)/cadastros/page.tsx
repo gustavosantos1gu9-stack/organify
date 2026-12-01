@@ -83,7 +83,9 @@ export default function CadastrosPage() {
   const [contagem, setContagem] = useState<Record<string, number>>({});
   const carregarContagem = async () => {
     const conta = async (st: string[]) => (await supabase.from("cadastros_clientes").select("id", { count: "exact", head: true }).in("status", st)).count ?? 0;
-    const [pendente, aprovado, ativado, rejeitado] = await Promise.all([conta(["pendente", "notificado"]), conta(["aprovado"]), conta(["ativado"]), conta(["rejeitado"])]);
+    // "Aprovados" inclui quem já está no fluxo de contrato (contrato_enviado, contrato_gerando, contrato_valor_…)
+    const contaAprovados = async () => (await supabase.from("cadastros_clientes").select("id", { count: "exact", head: true }).or("status.eq.aprovado,status.like.contrato_%")).count ?? 0;
+    const [pendente, aprovado, ativado, rejeitado] = await Promise.all([conta(["pendente", "notificado"]), contaAprovados(), conta(["ativado"]), conta(["rejeitado"])]);
     setContagem({ pendente, aprovado, ativado, rejeitado });
   };
 
@@ -94,11 +96,9 @@ export default function CadastrosPage() {
     const statusFiltro = filtro === "pendente"
       ? ["pendente", "notificado"]
       : [filtro];
-    const { data } = await supabase
-      .from("cadastros_clientes")
-      .select("*")
-      .in("status", statusFiltro)
-      .order("criado_em", { ascending: true });
+    let q = supabase.from("cadastros_clientes").select("*");
+    q = filtro === "aprovado" ? q.or("status.eq.aprovado,status.like.contrato_%") : q.in("status", statusFiltro);
+    const { data } = await q.order("criado_em", { ascending: true });
     setCadastros(data || []);
     setLoading(false);
   };
@@ -279,6 +279,12 @@ export default function CadastrosPage() {
                     <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                       <span style={{ fontWeight: 600, fontSize: "14px", color: "#0A1826" }}>{c.nome}</span>
                       <span className="cc-sub">{c.email}</span>
+                      {String(c.status || "").startsWith("contrato_") && (
+                        <span style={{ alignSelf: "flex-start", marginTop: 4, fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999,
+                          background: c.status === "contrato_enviado" ? "#E3F2EC" : "#E4F1FA", color: c.status === "contrato_enviado" ? "#1E6B52" : "#144E73" }}>
+                          {c.status === "contrato_enviado" ? "Contrato enviado" : c.status === "contrato_gerando" ? "Gerando contrato" : "Contrato em preenchimento"}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </td>
