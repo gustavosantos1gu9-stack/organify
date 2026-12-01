@@ -301,6 +301,15 @@ export async function estimarRaio(ctx: Contexto, o: { ehWpp: boolean; idadeMin: 
   return { raio: ult.raio, alcance: ult.alcance, faixa: 0, aviso: `Público pequeno: com ${ult.raio} km o alcance é ~${Math.round(ult.alcance / 1000)} mil. Considere abrir a idade ou ligar o Advantage+.`, tabela };
 }
 
+/** Conjunto de "acessar perfil" mais recente da conta (para duplicar), ou null. */
+async function conjuntoModeloPerfil(ctx: Contexto): Promise<string | null> {
+  const lista = (await get(`${ctx.act}/adsets?fields=id,destination_type,optimization_goal,created_time&limit=100`, ctx.token)).data || [];
+  const perfil = lista
+    .filter((s: any) => s.destination_type === "INSTAGRAM_PROFILE" || s.optimization_goal === "PROFILE_VISIT")
+    .sort((a: any, b: any) => String(b.created_time).localeCompare(String(a.created_time)));
+  return perfil[0]?.id || null;
+}
+
 /** Apaga a campanha (com conjuntos e anúncios) e os criativos soltos que foram criados. */
 async function apagarTudo(token: string, campanhaId: string, criativos: string[]) {
   const del = (id: string) => fetch(`${META}/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }).catch(() => {});
@@ -354,15 +363,31 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
   try {
   for (const c of p.conjuntos) {
     const nomeConj = p.publico === "quente" ? `[PUBQUENTE][${up(c.tema)}]` : `[ESTETICA][MULHERES][${up(c.tema)}]`;
-    const conj = await post(`${ctx.act}/adsets`, ctx.token, {
-      name: nomeConj, campaign_id: camp.id, status: "PAUSED",
+    const ajustes = {
+      name: nomeConj, status: "PAUSED",
       daily_budget: String(Math.round(p.orcamentoDia * 100)),
+      targeting: segmentacao(),
+    };
+    const conj: { id: string } = await post(`${ctx.act}/adsets`, ctx.token, {
+      ...ajustes, campaign_id: camp.id,
       billing_event: "IMPRESSIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP",
       optimization_goal: ehWpp ? "CONVERSATIONS" : "PROFILE_VISIT",
       destination_type: ehWpp ? "WHATSAPP" : "INSTAGRAM_PROFILE",
       promoted_object: { page_id: ctx.pageId },
-      targeting: segmentacao(),
       // Janela de atribuição: o padrão do Meta (para este objetivo ele só aceita 1 dia)
+    }).catch(async (e: any) => {
+      // Visita ao perfil: o Meta só libera criar do zero pela API em contas autorizadas.
+      // Caminho: duplica o conjunto de uma campanha de acessar perfil da própria conta e ajusta.
+      if (!ehWpp && e instanceof ErroMeta && Number(e.detalhe?.error_subcode) === 2016153) {
+        const modelo = await conjuntoModeloPerfil(ctx);
+        if (!modelo) throw new ErroMeta("O Meta só deixa criar \"acessar perfil\" por aqui duplicando uma campanha que já existe, e esta conta não tem nenhuma. Crie uma campanha de acessar perfil no Gerenciador uma vez; depois a plataforma usa ela como modelo.");
+        const copia = await post(`${modelo}/copies`, ctx.token, { campaign_id: camp.id, deep_copy: false, status_option: "PAUSED" });
+        const novoId = copia.copied_adset_id || copia.ad_object_ids?.[0]?.copied_id;
+        if (!novoId) throw new ErroMeta("O Meta não devolveu o conjunto duplicado.");
+        await post(novoId, ctx.token, ajustes);
+        return { id: String(novoId) };
+      }
+      throw e;
     });
     const anuncios: { nome: string; id: string }[] = [];
     let n = 1;
