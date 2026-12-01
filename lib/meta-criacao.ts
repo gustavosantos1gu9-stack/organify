@@ -306,6 +306,7 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
   });
 
   const criados: { conjunto: string; conjuntoId: string; anuncios: { nome: string; id: string }[] }[] = [];
+  try {
   for (const c of p.conjuntos) {
     const nomeConj = p.publico === "quente" ? `[PUBQUENTE][${up(c.tema)}]` : `[ESTETICA][MULHERES][${up(c.tema)}]`;
     const conj = await post(`${ctx.act}/adsets`, ctx.token, {
@@ -316,7 +317,7 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       destination_type: ehWpp ? "WHATSAPP" : "INSTAGRAM_PROFILE",
       promoted_object: { page_id: ctx.pageId },
       targeting: segmentacao(),
-      ...(ehWpp ? { attribution_spec: [{ event_type: "CLICK_THROUGH", window_days: 7 }] } : {}),
+      // Janela de atribuição: o padrão do Meta (para este objetivo ele só aceita 1 dia)
     });
     const anuncios: { nome: string; id: string }[] = [];
     let n = 1;
@@ -340,6 +341,12 @@ export async function criarCampanha(ctx: Contexto, p: Pedido) {
       n++;
     }
     criados.push({ conjunto: nomeConj, conjuntoId: conj.id, anuncios });
+  }
+  } catch (e) {
+    // Algo falhou depois de criar a campanha: apaga a campanha (e o que tiver dentro) para não sobrar campanha vazia
+    await fetch(`${META}/${camp.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${ctx.token}` }, signal: AbortSignal.timeout(30000) }).catch(() => {});
+    if (e instanceof ErroMeta) e.message = `${e.message} (A campanha incompleta foi apagada.)`;
+    throw e;
   }
   return { campanhaId: camp.id as string, nomeCampanha, conjuntos: criados, publicosQuentes: quentes };
 }
