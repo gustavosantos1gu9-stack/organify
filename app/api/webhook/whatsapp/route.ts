@@ -1764,9 +1764,13 @@ export async function POST(req: NextRequest) {
             // Tem gatilhos — verificar se a mensagem bate (ignora acentos, pontuação e espaços extras)
             const normalizar = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ").trim();
             const conteudoNorm = normalizar(conteudo);
-            const bateGatilho = gatilhos.some(g => {
+            // A mensagem precisa conter o gatilho, ou ser quase ele (ex.: cliente apagou um pedaço).
+            // Mensagem vazia após normalizar (só emoji/pontuação) ou curta ("oi", "isso") NUNCA ativa.
+            const bateGatilho = conteudoNorm.length >= 3 && gatilhos.some(g => {
               const gatilhoNorm = normalizar(g);
-              return gatilhoNorm && (conteudoNorm.includes(gatilhoNorm) || gatilhoNorm.includes(conteudoNorm));
+              if (!gatilhoNorm) return false;
+              if (conteudoNorm.includes(gatilhoNorm)) return true;
+              return gatilhoNorm.includes(conteudoNorm) && conteudoNorm.length >= Math.max(12, gatilhoNorm.length * 0.7);
             });
             if (bateGatilho) {
               deveResponder = true;
