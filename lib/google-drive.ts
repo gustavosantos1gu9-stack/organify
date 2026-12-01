@@ -62,8 +62,8 @@ export async function listarPasta(token: string, pastaId: string, resourceKey?: 
 export async function baixarTrecho(token: string, arquivoId: string, inicio: number, fim: number, resourceKey?: string | null): Promise<ArrayBuffer> {
   const r = await fetch(`${DRIVE}/files/${arquivoId}?alt=media&supportsAllDrives=true`, {
     headers: { ...cabecalho(token, resourceKey, arquivoId), Range: `bytes=${inicio}-${fim}` },
-    signal: AbortSignal.timeout(60000),
-  });
+    signal: AbortSignal.timeout(120000),
+  }).catch((e: any) => { throw new Error(/aborted|timeout/i.test(e?.message || e?.name || "") ? "O Google Drive demorou demais para entregar o vídeo. Tente de novo." : (e?.message || "Falha no Drive")); });
   if (!r.ok && r.status !== 206) throw new Error(`Drive: não consegui baixar o arquivo (${r.status})`);
   return r.arrayBuffer();
 }

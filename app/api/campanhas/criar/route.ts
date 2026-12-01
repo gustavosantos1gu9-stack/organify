@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { acessoDaCliente, capaDoVideo, contextoConta, criarCampanha, ErroMeta, escolherPerfil, estimarRaio, Pedido, Posicionamento, subirVideo } from "@/lib/meta-criacao";
+import { acessoDaCliente, capaDoVideo, contextoConta, Contexto, criarCampanha, ErroMeta, escolherPerfil, estimarRaio, Pedido, Posicionamento, subirVideo } from "@/lib/meta-criacao";
 
 // Criação de campanha no padrão Salx, em 3 passos chamados pela ficha da cliente:
 //  acao "contexto" → lê o modelo da conta (página, Instagram, endereço)
@@ -66,9 +66,10 @@ export async function POST(req: NextRequest) {
       const { data: cr } = await supabase.from("criativos").select("*").eq("id", body.criativo_id).eq("cliente_id", cliente_id).maybeSingle();
       if (!cr) return NextResponse.json({ error: "Criativo não encontrado" }, { status: 404 });
       const { data: mae } = await supabase.from("agencias").select("id").is("parent_id", null).limit(1).single();
-      const ctx = await contextoConta(token, act);
+      // Envio do vídeo só precisa da conta e do acesso (não carrega o modelo da conta)
+      const ctx = { token, act } as Contexto;
       const videoId = await subirVideo(supabase, mae!.id, ctx, cr);
-      const capa = await capaDoVideo(ctx, videoId, null, 10);
+      const capa = await capaDoVideo(ctx, videoId, null, 6);
       const { data: atual } = await supabase.from("criativos").select("meta_videos").eq("id", cr.id).single();
       await supabase.from("criativos").update({ meta_videos: { ...(atual?.meta_videos || {}), [act]: videoId, ...(capa ? { [`${act}:capa`]: capa } : {}) } }).eq("id", cr.id);
       return NextResponse.json({ ok: true, video_id: videoId, capa: !!capa });

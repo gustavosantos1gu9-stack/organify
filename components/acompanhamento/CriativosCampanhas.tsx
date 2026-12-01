@@ -104,14 +104,16 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
   }, [marcados]);
   const pendencias = marcados.filter(v => !v.legenda?.trim()).length;
 
+  const [conferindo, setConferindo] = useState(false);
   const prever = async () => {
-    setAviso("");
+    setAviso(""); setConferindo(true);
     try {
       const c = await api("/api/campanhas/criar", { acao: "contexto", cliente_id: clienteId });
       setCtx(c);
       setPerfil(c.padrao ? `${c.padrao.page_id}|${c.padrao.ig_id || ""}` : "");
       if (c.raio_modelo_km) setRaio(Math.min(20, c.raio_modelo_km));
     } catch (e: any) { setAviso(e.message); }
+    setConferindo(false);
   };
 
   // Raio pelo tamanho do público frio (100 mil; cidade pequena 40–80 mil; máx. 20 km). Público quente usa o mesmo raio.
@@ -263,7 +265,12 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
           </div>
 
           {!ctx ? (
-            <button className="ac-btn claro" onClick={prever} disabled={criando}>Conferir conta de anúncio</button>
+            <>
+              <button className="ac-btn claro" onClick={prever} disabled={criando || conferindo}>
+                {conferindo ? "Lendo a conta no Meta… (até 1 min)" : "Conferir conta de anúncio"}
+              </button>
+              {aviso && <p className="ac-aviso">{aviso}</p>}
+            </>
           ) : (
             <>
               <p className="cc-ctx">

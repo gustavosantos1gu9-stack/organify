@@ -32,8 +32,10 @@ export class ErroMeta extends Error {
   constructor(msg: string, public detalhe?: any) { super(msg); }
 }
 
-async function get(path: string, token: string) {
-  const r = await fetch(`${META}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+async function get(path: string, token: string, ms = 45000) {
+  const r = await fetch(`${META}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(ms) }).catch((e: any) => {
+    throw new ErroMeta(e?.name === "TimeoutError" || /aborted/i.test(e?.message || "") ? "O Meta demorou demais para responder. Tente de novo em instantes." : (e?.message || "Falha ao falar com o Meta"));
+  });
   const j = await r.json();
   if (j.error) throw new ErroMeta(traduzir(j.error), j.error);
   return j;
@@ -42,7 +44,9 @@ async function get(path: string, token: string) {
 async function post(path: string, token: string, campos: Record<string, unknown>) {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(campos)) if (v !== undefined && v !== null) body.set(k, typeof v === "string" ? v : JSON.stringify(v));
-  const r = await fetch(`${META}/${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString(), signal: AbortSignal.timeout(30000) });
+  const r = await fetch(`${META}/${path}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString(), signal: AbortSignal.timeout(60000) }).catch((e: any) => {
+    throw new ErroMeta(/aborted|timeout/i.test(e?.message || e?.name || "") ? "O Meta demorou demais para responder. Tente de novo em instantes." : (e?.message || "Falha ao falar com o Meta"));
+  });
   const j = await r.json();
   if (j.error) throw new ErroMeta(traduzir(j.error), j.error);
   return j;
@@ -159,7 +163,8 @@ export async function subirVideo(supabase: SupabaseClient, agenciaMaeId: string,
     fd.set("upload_session_id", sessao);
     fd.set("start_offset", String(inicio));
     fd.set("video_file_chunk", new Blob([pedaco]), criativo.nome || "video.mp4");
-    const r = await fetch(`${META}/${ctx.act}/advideos`, { method: "POST", headers: { Authorization: `Bearer ${ctx.token}` }, body: fd, signal: AbortSignal.timeout(120000) });
+    const r = await fetch(`${META}/${ctx.act}/advideos`, { method: "POST", headers: { Authorization: `Bearer ${ctx.token}` }, body: fd, signal: AbortSignal.timeout(180000) })
+      .catch((e: any) => { throw new ErroMeta(/aborted|timeout/i.test(e?.message || e?.name || "") ? `O envio de "${criativo.nome}" para o Meta demorou demais. Tente de novo.` : (e?.message || "Falha no envio do vídeo")); });
     const j = await r.json();
     if (j.error) throw new ErroMeta(traduzir(j.error), j.error);
     inicio = Number(j.start_offset); fim = Number(j.end_offset);
@@ -175,7 +180,7 @@ export async function capaDoVideo(ctx: Contexto, videoId: string, reserva: strin
   for (let i = 0; i < tentativas; i++) {
     if (i) await new Promise(r => setTimeout(r, 5000));
     try {
-      const v = await get(`${videoId}?fields=status,thumbnails{uri,is_preferred}`, ctx.token);
+      const v = await get(`${videoId}?fields=status,thumbnails{uri,is_preferred}`, ctx.token, 15000);
       const th = v.thumbnails?.data || [];
       const uri = (th.find((t: any) => t.is_preferred) || th[0])?.uri;
       if (uri) return uri;
@@ -258,15 +263,14 @@ const FAIXAS = [100000, 80000, 60000, 40000];
  * em cidade pequena, o menor que chega em 80 mil, 60 mil ou 40 mil. Se nem 20 km chega em 40 mil, usa 20 km e avisa.
  */
 export async function estimarRaio(ctx: Contexto, o: { ehWpp: boolean; idadeMin: number; idadeMax: number; local: Local; posicionamento: Posicionamento; advantage: boolean }) {
-  const tabela: { raio: number; alcance: number }[] = [];
-  for (const raio of RAIOS) {
+  // Todos os raios em paralelo (cada estimativa do Meta leva alguns segundos)
+  const tabela: { raio: number; alcance: number }[] = await Promise.all(RAIOS.map(async raio => {
     const seg = montarSegmentacao({ ehWpp: o.ehWpp, publico: "frio", idadeMin: o.idadeMin, idadeMax: o.idadeMax, local: localCentral(ctx, o.local, raio), posicionamento: o.posicionamento, advantage: o.advantage });
-    const r = await get(`${ctx.act}/reachestimate?targeting_spec=${encodeURIComponent(JSON.stringify(seg))}`, ctx.token);
-    const d = r.data || r;
-    const alcance = Math.round(((Number(d.users_lower_bound) || 0) + (Number(d.users_upper_bound) || Number(d.users) || 0)) / 2) || Number(d.users) || 0;
-    tabela.push({ raio, alcance });
-    if (alcance >= FAIXAS[0]) break; // já chegou em 100 mil: não precisa abrir mais
-  }
+    const r = await get(`${ctx.act}/reachestimate?targeting_spec=${encodeURIComponent(JSON.stringify(seg))}`, ctx.token, 60000);
+    const d = Array.isArray(r.data) ? r.data[0] : (r.data || r);
+    const alcance = Math.round(((Number(d?.users_lower_bound) || 0) + (Number(d?.users_upper_bound) || Number(d?.users) || 0)) / 2) || Number(d?.users) || 0;
+    return { raio, alcance };
+  }));
   for (const alvo of FAIXAS) {
     const ok = tabela.find(t => t.alcance >= alvo);
     if (ok) return { raio: ok.raio, alcance: ok.alcance, faixa: alvo, aviso: alvo < FAIXAS[0] ? `Cidade menor: ${ok.raio} km chega em ~${Math.round(ok.alcance / 1000)} mil (não alcança 100 mil até 20 km).` : null, tabela };
