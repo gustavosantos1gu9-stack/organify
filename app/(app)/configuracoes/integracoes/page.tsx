@@ -190,6 +190,27 @@ function IntegracoesCliente() {
     return () => clearInterval(interval);
   }, [qrCode, instancia, waConectado, evoCall]);
 
+  // Lista as contas de anúncio do token e abre o seletor de conta + pixel.
+  // Usado no retorno do Facebook e no botão "Escolher conta e pixel" (sem reconectar).
+  async function abrirSeletorContas(token: string, agenciaAlvo: string) {
+    setCarregandoMeta(true);
+    try {
+      const resContas = await fetch("/api/meta-ads/contas-pixels", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, agencia_id: agenciaAlvo }),
+      });
+      const j = await resContas.json().catch(() => ({ error: `o servidor demorou ou falhou (${resContas.status})` }));
+      if (j.error) alert("Não foi possível listar as contas de anúncio: " + j.error);
+      else if (!j.contas?.length) alert("Este Facebook não tem acesso a nenhuma conta de anúncio. Confira se a pessoa conectada tem acesso à conta da cliente no Gerenciador de Negócios.");
+      setContasDisponiveis(j.contas || []);
+      setAgenciaIdSeletor(agenciaAlvo);
+      if (j.contas?.length) setShowSelector(true);
+    } catch (e: any) {
+      alert("Não foi possível listar as contas de anúncio: " + (e?.message || "erro de conexão"));
+    }
+    setCarregandoMeta(false);
+  }
+
   useEffect(() => {
     async function load() {
       const agId = await getAgenciaId();
@@ -301,22 +322,9 @@ function IntegracoesCliente() {
               const t = agFilha?.meta_business_token || agFilha?.meta_token;
               if (t) tokenParaSeletor = t;
             }
-            if (tokenParaSeletor) {
-              setCarregandoMeta(true);
-              try {
-                const resContas = await fetch("/api/meta-ads/contas-pixels", {
-                  method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ token: tokenParaSeletor, agencia_id: agenciaIdUrl || agId }),
-                });
-                const { contas, error: erroContas } = await resContas.json();
-                if (erroContas) alert("Não foi possível listar as contas de anúncio: " + erroContas);
-                setContasDisponiveis(contas || []);
-                setAgenciaIdSeletor(agenciaIdUrl || agId);
-                setShowSelector(true);
-                window.history.replaceState({}, "", "/configuracoes/integracoes");
-              } catch {}
-              setCarregandoMeta(false);
-            }
+            window.history.replaceState({}, "", "/configuracoes/integracoes");
+            if (tokenParaSeletor) await abrirSeletorContas(tokenParaSeletor, agenciaIdUrl || agId!);
+            else alert("A conexão com o Facebook não salvou o acesso. Tente conectar de novo.");
           }
         }
         return;
@@ -836,6 +844,12 @@ function IntegracoesCliente() {
               <label className="form-label">Ad Account ID</label>
               <input className="form-input" placeholder="act_1234567890" value={metaAdAccountId} onChange={e => setMetaAdAccountId(e.target.value)} />
               <p style={{ fontSize: "11px", color: "#6B7A89", marginTop: "6px" }}>Gerenciador de Anuncios → URL da conta (act_XXXXXXXXX)</p>
+              {(metaBusinessToken || metaToken) && (
+                <button type="button" onClick={() => abrirSeletorContas(metaBusinessToken || metaToken, agenciaId!)} disabled={carregandoMeta}
+                  style={{ marginTop: "8px", background: "#EEF1F4", color: "#144E73", border: "1px solid #8CC6EC", borderRadius: "8px", padding: "7px 12px", fontSize: "12px", fontWeight: 600, cursor: carregandoMeta ? "wait" : "pointer" }}>
+                  {carregandoMeta ? "Buscando contas…" : "Escolher conta de anúncio e pixel"}
+                </button>
+              )}
             </div>
             <div className="form-group">
               <label className="form-label">Token do Gerenciador de Negocios</label>
