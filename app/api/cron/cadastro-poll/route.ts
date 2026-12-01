@@ -224,6 +224,8 @@ export async function GET(req: NextRequest) {
         if (!cad) {
           await sendMsg(`❌ Nenhum cadastro encontrado: *${nomeBusca}*`);
         } else {
+          // Contrato sem aprovação prévia: aprova antes (cria a cliente na Carteira; não duplica)
+          await fetch(`${APP_URL}/api/cadastros/aprovar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cad.id }) }).catch(() => {});
           await supabase.from("cadastros_clientes").update({ status: "contrato_gerando" }).eq("id", cad.id);
           await sendMsg(`⏳ Gerando contrato de *${cad.nome}*...\n\n📋 ${modalidade} | R$${valor} | vencimento ${dataVencimento}`);
           try {
@@ -253,6 +255,7 @@ export async function GET(req: NextRequest) {
       }
 
       if (cadastro && (cmdLower === "2" || contratoNomeMatch)) {
+        await fetch(`${APP_URL}/api/cadastros/aprovar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cadastro.id }) }).catch(() => {});
         await supabase.from("cadastros_clientes").update({ status: "contrato_modalidade" }).eq("id", cadastro.id);
         await sendMsg(`📄 *Contrato para ${cadastro.nome}*\n\nQual a modalidade?\n\n*1* — Mensal\n*2* — Trimestral\n*3* — Quinzenal`);
         maxTs = Math.max(maxTs, ts);

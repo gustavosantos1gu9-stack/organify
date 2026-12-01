@@ -404,6 +404,7 @@ export default function CadastrosPage() {
       {modalContrato && (
         <ModalContrato
           clienteId={modalContrato.id}
+          cadastroId={modalContrato.id}
           nome={modalContrato.nome}
           email={modalContrato.email}
           cnpj={modalContrato.cnpj || ""}

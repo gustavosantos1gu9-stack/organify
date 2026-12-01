@@ -26,6 +26,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Cadastro não encontrado.' }, { status: 404 })
   }
 
+  // Já está na Carteira (aprovado antes): não duplicar
+  const { data: jaExiste } = await supabase.from('controle_clientes').select('id').eq('cadastro_id', id).limit(1)
+  if (jaExiste?.length) {
+    if (cadastro.status === 'pendente' || cadastro.status === 'notificado') {
+      await supabase.from('cadastros_clientes').update({ status: 'aprovado' }).eq('id', id)
+    }
+    return NextResponse.json({ ok: true, ja_existia: true })
+  }
+
   // Data de entrada = data que respondeu o formulário
   const dataEntrada = new Date(cadastro.criado_em)
     .toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
@@ -72,11 +81,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Erro ao criar cliente.' }, { status: 500 })
   }
 
-  // Atualizar status do cadastro para aprovado
-  await supabase
-    .from('cadastros_clientes')
-    .update({ status: 'aprovado' })
-    .eq('id', id)
+  // Atualizar status do cadastro para aprovado (sem desfazer um contrato já em andamento/enviado)
+  if (!String(cadastro.status || '').startsWith('contrato_') && cadastro.status !== 'ativado') {
+    await supabase.from('cadastros_clientes').update({ status: 'aprovado' }).eq('id', id)
+  }
 
   return NextResponse.json({ ok: true })
 }

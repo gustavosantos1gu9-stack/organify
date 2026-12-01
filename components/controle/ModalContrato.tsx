@@ -12,6 +12,8 @@ interface Props {
   rg: string;
   endereco_empresa: string;
   endereco_pessoal: string;
+  /** Quando aberto a partir de um cadastro: aprova antes (cria a cliente na Carteira, sem duplicar). */
+  cadastroId?: string;
   onClose: () => void;
 }
 
@@ -21,7 +23,7 @@ const MODALIDADES = [
   { value: "quinzenal", label: "Quinzenal (2x)" },
 ] as const;
 
-export default function ModalContrato({ clienteId, nome, email, cnpj, cpf, rg, endereco_empresa, endereco_pessoal, onClose }: Props) {
+export default function ModalContrato({ clienteId, nome, email, cnpj, cpf, rg, endereco_empresa, endereco_pessoal, cadastroId, onClose }: Props) {
   const [modalidade, setModalidade] = useState<"mensal"|"trimestral"|"quinzenal">("mensal");
   const [valor, setValor] = useState("");
   const [dataVencimento, setDataVencimento] = useState("");
@@ -38,6 +40,9 @@ export default function ModalContrato({ clienteId, nome, email, cnpj, cpf, rg, e
     setErro("");
 
     try {
+      if (cadastroId) {
+        await fetch("/api/cadastros/aprovar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cadastroId }) }).catch(() => {});
+      }
       const res = await fetch("/api/contrato", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
