@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
 
     // Verificar se a agência tem IA ativa
     const { data: ag } = await supabase.from("agencias")
-      .select("openai_ativo, openai_key, openai_prompt_sistema, nome")
+      .select("openai_ativo, openai_key, openai_prompt_sistema, nome, ia_mensagens_gatilho")
       .eq("id", agencia_id).single();
 
     if (!ag?.openai_ativo) return NextResponse.json({ error: "IA não está ativa para esta agência" }, { status: 400 });
@@ -39,7 +39,18 @@ export async function POST(req: NextRequest) {
     // Filtrar: só conversas onde a última mensagem foi do lead (não de mim)
     const conversasParaResponder: { id: string; conteudo: string; nome: string }[] = [];
 
+    // Respeitar as Mensagens Gatilho: conversa nunca ativada só entra se o lead mandou o gatilho
+    let gatilhos: string[] = [];
+    try { gatilhos = (ag as any).ia_mensagens_gatilho ? JSON.parse((ag as any).ia_mensagens_gatilho) : []; } catch {}
+    const normalizar = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ").trim();
+    const gatNorm = gatilhos.map(normalizar).filter(Boolean);
+
     for (const conv of conversas) {
+      if (gatNorm.length && !conv.ia_ativada) {
+        const { data: msgsLead } = await supabase.from("mensagens").select("conteudo").eq("conversa_id", conv.id).eq("de_mim", false).limit(200);
+        const veioDoGatilho = (msgsLead || []).some(m => { const n = normalizar(m.conteudo || ""); return gatNorm.some(g => n.includes(g)); });
+        if (!veioDoGatilho) continue;
+      }
       // Verificar se a última mensagem foi do lead (de_mim=false)
       const { data: ultimaMsg } = await supabase.from("mensagens")
         .select("conteudo, de_mim, enviada_por_ia")
