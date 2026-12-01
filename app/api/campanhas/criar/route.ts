@@ -13,12 +13,6 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
-async function nomeConexao(agenciaId: string | null) {
-  if (!agenciaId) return null;
-  const { data } = await supabase.from("relatorios_conexoes").select("meta_nome").eq("agencia_id", agenciaId).not("meta_token", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  return data?.meta_nome || null;
-}
-
 async function usuario(req: NextRequest) {
   const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!jwt) return null;
@@ -34,7 +28,7 @@ export async function POST(req: NextRequest) {
   if (!cliente_id) return NextResponse.json({ error: "cliente_id obrigatório" }, { status: 400 });
 
   try {
-    const { cliente, token, act } = await acessoDaCliente(supabase, cliente_id);
+    const { cliente, token, act, conectadoPor } = await acessoDaCliente(supabase, cliente_id);
 
     if (acao === "contexto") {
       const ctx = await contextoConta(token, act);
@@ -44,7 +38,7 @@ export async function POST(req: NextRequest) {
         raio_modelo_km: ctx.local ? Math.round((ctx.local.distance_unit === "mile" ? Number(ctx.local.radius) * 1.609 : Number(ctx.local.radius)) || 0) : null,
         tem_boas_vindas: !!ctx.boasVindas,
         tem_instagram: !!ctx.igId,
-        conectado_por: await nomeConexao(cliente.agencia_id),
+        conectado_por: conectadoPor,
         opcoes: (ctx.opcoes || []).map(o => ({ page_id: o.pageId, page_nome: o.pageNome, ig_id: o.igId, ig_username: o.igUsername, usado: o.usadoNosAnuncios })),
         padrao: { page_id: ctx.pageId, ig_id: ctx.igId },
       });

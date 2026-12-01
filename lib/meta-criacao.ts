@@ -85,14 +85,14 @@ export async function acessoDaCliente(supabase: SupabaseClient, clienteId: strin
   if (!cli?.relatorio_id) throw new ErroMeta("Esta cliente não tem relatório vinculado na Carteira (é de lá que vem a conta de anúncio).");
   const { data: rel } = await supabase.from("relatorios").select("ad_account_id, meta_token, agencia_id").eq("id", cli.relatorio_id).maybeSingle();
   if (!rel?.ad_account_id) throw new ErroMeta("O relatório da cliente não tem conta de anúncio.");
-  let token = rel.meta_token as string | null;
-  if (!token) {
-    const { data: con } = await supabase.from("relatorios_conexoes").select("meta_token").eq("agencia_id", rel.agencia_id).not("meta_token", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
-    token = con?.meta_token || null;
-  }
-  if (!token) throw new ErroMeta("Sem acesso ao Meta para esta conta. Conecte o Facebook nos Relatórios.");
+  // Campanhas são criadas pelo app "Salx Campanhas" (publicado): o Meta recusa anúncios criados por app em desenvolvimento
+  const ids = Array.from(new Set([rel.agencia_id, cli.agencia_id].filter(Boolean)));
+  const { data: ags } = await supabase.from("agencias").select("id, meta_token_criacao, meta_nome_criacao").in("id", ids);
+  const ag = ids.map(i => (ags || []).find((a: any) => a.id === i)).find((a: any) => a?.meta_token_criacao) as any;
+  const token = (ag?.meta_token_criacao as string | null) || null;
+  if (!token) throw new ErroMeta("Falta conectar o Facebook para criar campanhas. Vá em Configurações → Integrações → \"Conectar Facebook (Criar campanhas)\".");
   const act = String(rel.ad_account_id).startsWith("act_") ? String(rel.ad_account_id) : `act_${rel.ad_account_id}`;
-  return { cliente: cli, token, act };
+  return { cliente: cli, token, act, conectadoPor: (ag?.meta_nome_criacao as string | null) || null };
 }
 
 /** Lê o "modelo da conta": último anúncio de WhatsApp (página, Instagram, boas-vindas, endereço). */

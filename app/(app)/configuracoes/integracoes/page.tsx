@@ -1010,6 +1010,7 @@ function IntegracoesMaster() {
   const [tokenStatus, setTokenStatus] = useState<{valid:boolean;expires?:string;name?:string}|null>(null);
   const [metaTokenNome, setMetaTokenNome] = useState<string|null>(null);
   const [metaBusinessTokenNome, setMetaBusinessTokenNome] = useState<string|null>(null);
+  const [metaCriacaoNome, setMetaCriacaoNome] = useState<string|null>(null);
 
   // OpenAI / IA
   const [openaiKey, setOpenaiKey] = useState("");
@@ -1096,6 +1097,7 @@ function IntegracoesMaster() {
         setOpenaiHorarioInicio(data.openai_horario_inicio || "");
         setOpenaiHorarioFim(data.openai_horario_fim || "");
         setAsaasToken(data.asaas_token || "");
+        setMetaCriacaoNome(data.meta_nome_criacao || null);
         // Ler nomes dos tokens da URL (retorno OAuth) ou localStorage
         if (typeof window !== "undefined") {
           const params = new URLSearchParams(window.location.search);
@@ -1105,6 +1107,8 @@ function IntegracoesMaster() {
             if (tokenType === "gerenciador") {
               setMetaBusinessTokenNome(metaNome);
               localStorage.setItem("meta_gerenciador_nome", metaNome);
+            } else if (tokenType === "criacao") {
+              setMetaCriacaoNome(metaNome);
             } else {
               setMetaTokenNome(metaNome);
               localStorage.setItem("meta_inbox_nome", metaNome);
@@ -1568,6 +1572,28 @@ function IntegracoesMaster() {
           {metaTokenNome ? (
             <div style={{fontSize:"12px",color:"#1E6B52",padding:"6px 10px",borderRadius:"6px",background:"rgba(30,107,82,0.1)",border:"1px solid rgba(30,107,82,0.3)"}}>
               Conectado: {metaTokenNome}
+            </div>
+          ) : (
+            <div style={{fontSize:"12px",color:"#4A5B6C"}}>Nenhuma conta conectada</div>
+          )}
+        </div>
+        {/* Criação de campanhas (app "Salx Campanhas") */}
+        <div style={{borderTop:"1px solid #E6EBF0",paddingTop:"16px",marginBottom:"16px"}}>
+          <p style={{fontSize:"14px",fontWeight:"600",color:"#0A1826",margin:"0 0 4px 0"}}>Criar campanhas</p>
+          <p style={{fontSize:"12px",color:"#4A5B6C",marginBottom:"12px"}}>Conta Facebook usada para criar campanhas pela ficha da cliente (com acesso às contas de anúncio, páginas e Instagram das clientes)</p>
+          <button onClick={async () => {
+            const agId = await getAgenciaId();
+            window.location.href = `/api/auth/meta?agencia_id=${agId}&return_to=/configuracoes/integracoes&token_type=criacao`;
+          }} style={{
+            width:"100%", padding:"12px", borderRadius:"10px", cursor:"pointer", marginBottom:"8px",
+            background:"#EFE9FB", color:"#1C6CA6", border:"1px solid #1877f2",
+            fontSize:"14px", fontWeight:"600", display:"flex", alignItems:"center", justifyContent:"center", gap:"8px",
+          }}>
+            <Target size={16}/> Conectar Facebook (Criar campanhas)
+          </button>
+          {metaCriacaoNome ? (
+            <div style={{fontSize:"12px",color:"#1E6B52",padding:"6px 10px",borderRadius:"6px",background:"rgba(30,107,82,0.1)",border:"1px solid rgba(30,107,82,0.3)"}}>
+              Conectado: {metaCriacaoNome}
             </div>
           ) : (
             <div style={{fontSize:"12px",color:"#4A5B6C"}}>Nenhuma conta conectada</div>

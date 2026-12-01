@@ -36,8 +36,12 @@ export async function GET(req: NextRequest) {
     } catch {}
   }
 
-  const appId = process.env.META_APP_ID!;
-  const appSecret = process.env.META_APP_SECRET!;
+  const ehCriacao = tokenType === "criacao";
+  const appId = ehCriacao ? (process.env.META_CRIACAO_APP_ID || "2073699069984997") : process.env.META_APP_ID!;
+  const appSecret = ehCriacao ? process.env.META_CRIACAO_APP_SECRET! : process.env.META_APP_SECRET!;
+  if (!appSecret) {
+    return NextResponse.redirect(`${url.origin}${returnTo}?meta_error=${encodeURIComponent("Chave do app de campanhas não configurada no servidor")}`);
+  }
   const redirectUri = `${url.origin}/api/auth/meta/callback`;
 
   try {
@@ -78,7 +82,13 @@ export async function GET(req: NextRequest) {
 
     // 4. Salvar token conforme o contexto
     if (agenciaId) {
-      if (tokenType === "master") {
+      if (ehCriacao) {
+        // CRIAÇÃO DE CAMPANHAS: acesso do app "Salx Campanhas", usado só para criar campanhas
+        await supabase.from("agencias").update({
+          meta_token_criacao: longToken,
+          meta_nome_criacao: meData.name,
+        }).eq("id", agenciaId);
+      } else if (tokenType === "master") {
         // AGÊNCIA FILHA: um único login serve para pixel/CAPI e para o gerenciador
         // (o seletor de conta de anúncio + pixel usa o meta_business_token)
         await supabase.from("agencias").update({
