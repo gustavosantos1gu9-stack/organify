@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { acessoDaCliente, capaDoVideo, contextoConta, criarCampanha, ErroMeta, estimarRaio, Pedido, Posicionamento, subirVideo } from "@/lib/meta-criacao";
+import { acessoDaCliente, capaDoVideo, contextoConta, criarCampanha, ErroMeta, escolherPerfil, estimarRaio, Pedido, Posicionamento, subirVideo } from "@/lib/meta-criacao";
 
 // Criação de campanha no padrão Salx, em 3 passos chamados pela ficha da cliente:
 //  acao "contexto" → lê o modelo da conta (página, Instagram, endereço)
@@ -12,6 +12,12 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
+
+async function nomeConexao(agenciaId: string | null) {
+  if (!agenciaId) return null;
+  const { data } = await supabase.from("relatorios_conexoes").select("meta_nome").eq("agencia_id", agenciaId).not("meta_token", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return data?.meta_nome || null;
+}
 
 async function usuario(req: NextRequest) {
   const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -38,6 +44,9 @@ export async function POST(req: NextRequest) {
         raio_modelo_km: ctx.local ? Math.round((ctx.local.distance_unit === "mile" ? Number(ctx.local.radius) * 1.609 : Number(ctx.local.radius)) || 0) : null,
         tem_boas_vindas: !!ctx.boasVindas,
         tem_instagram: !!ctx.igId,
+        conectado_por: await nomeConexao(cliente.agencia_id),
+        opcoes: (ctx.opcoes || []).map(o => ({ page_id: o.pageId, page_nome: o.pageNome, ig_id: o.igId, ig_username: o.igUsername, usado: o.usadoNosAnuncios })),
+        padrao: { page_id: ctx.pageId, ig_id: ctx.igId },
       });
     }
 
@@ -97,7 +106,7 @@ export async function POST(req: NextRequest) {
         detalhes: { pedido: { ...pedido, conjuntos: conjuntosIn } }, criado_por: user.email,
       }).select("id").single();
       try {
-        const ctx = await contextoConta(token, act);
+        const ctx = escolherPerfil(await contextoConta(token, act), body.page_id || null, body.ig_id || null);
         const r = await criarCampanha(ctx, pedido);
         await supabase.from("campanhas_criadas").update({ status: "pausada", nome: r.nomeCampanha, meta_campaign_id: r.campanhaId, detalhes: { pedido: { ...pedido, conjuntos: conjuntosIn }, resultado: r } }).eq("id", reg!.id);
         return NextResponse.json({ ok: true, ...r, link: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${act.replace("act_", "")}&selected_campaign_ids=${r.campanhaId}` });

@@ -50,6 +50,7 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
   const [advantage, setAdvantage] = useState(false);
   const [estimativa, setEstimativa] = useState<{ raio: number; alcance: number; aviso: string | null } | null>(null);
   const [estimando, setEstimando] = useState(false);
+  const [perfil, setPerfil] = useState<string>(""); // "pageId|igId"
   const [ctx, setCtx] = useState<any>(null);
   const [progresso, setProgresso] = useState("");
   const [criando, setCriando] = useState(false);
@@ -108,6 +109,7 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
     try {
       const c = await api("/api/campanhas/criar", { acao: "contexto", cliente_id: clienteId });
       setCtx(c);
+      setPerfil(c.padrao ? `${c.padrao.page_id}|${c.padrao.ig_id || ""}` : "");
       if (c.raio_modelo_km) setRaio(Math.min(20, c.raio_modelo_km));
     } catch (e: any) { setAviso(e.message); }
   };
@@ -141,6 +143,7 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
         acao: "criar", cliente_id: clienteId, tipo: tipoCamp, publico, orcamento_dia: orc,
         idade_min: idade[0], idade_max: idade[1], raio_km: raio, endereco: endereco || null, cidade: cidade || null,
         posicionamento, advantage,
+        page_id: perfil.split("|")[0] || null, ig_id: perfil.split("|")[1] || null,
         conjuntos: conjuntos.map(c => ({ tema: c.tema, criativo_ids: c.itens.map(i => i.id) })),
       });
       setResultado(r);
@@ -264,10 +267,21 @@ export default function CriativosCampanhas({ clienteId, driveUrl }: { clienteId:
           ) : (
             <>
               <p className="cc-ctx">
-                Conta {ctx.conta} · Instagram {ctx.instagram ? `@${ctx.instagram}` : ctx.tem_instagram ? "encontrado" : "não encontrado"} ·{" "}
-                {ctx.modelo ? "copiando página, mensagem de boas-vindas e endereço do último anúncio de WhatsApp" : "conta sem anúncio de WhatsApp anterior"}
+                Conta {ctx.conta}{ctx.conectado_por ? ` · criando pelo Facebook de ${ctx.conectado_por}` : ""} ·{" "}
+                {ctx.modelo ? "mensagem de boas-vindas e endereço copiados do último anúncio de WhatsApp" : "conta sem anúncio de WhatsApp anterior"}
                 {ctx.endereco ? ` · endereço: ${ctx.endereco}` : ""}
               </p>
+              <div className="ac-form g1">
+                <label>Página e Instagram que vão aparecer no anúncio
+                  <select value={perfil} onChange={e => setPerfil(e.target.value)}>
+                    {(ctx.opcoes || []).map((o: any) => {
+                      const v = `${o.page_id}|${o.ig_id || ""}`;
+                      const ig = o.ig_username ? `@${o.ig_username}` : o.ig_id ? `Instagram ${o.ig_id}` : "sem Instagram";
+                      return <option key={v} value={v}>{ig} · página {o.page_nome || o.page_id}{o.usado ? " · usado nos anúncios desta conta" : ""}</option>;
+                    })}
+                  </select>
+                </label>
+              </div>
               {semEndereco && <p className="ac-aviso">Esta conta não tem anúncio anterior: preencha o endereço e a cidade da clínica.</p>}
               {!ctx.tem_instagram && <p className="ac-aviso">Instagram não encontrado na conta. Para rodar no Instagram, ligue o Instagram da cliente à conta de anúncio no Gerenciador de Negócios.</p>}
               <div className="cc-raio">

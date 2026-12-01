@@ -12,10 +12,21 @@ export const INTERESSES_BASE = [
   { id: "6003135449040", name: "Cuidado pessoal (artigos de higiene)" },
 ];
 
+export type OpcaoPerfil = { pageId: string; pageNome: string | null; igId: string | null; igUsername: string | null; usadoNosAnuncios: boolean };
+
 export type Contexto = {
   token: string; act: string; pageId: string; igId: string | null; igUsername: string | null;
   boasVindas: string | null; dof: any | null; local: any | null; modelo: boolean;
+  opcoes?: OpcaoPerfil[];
 };
+
+/** Aplica a página/Instagram escolhidos na tela (precisa ser uma das opções da própria conta). */
+export function escolherPerfil(ctx: Contexto, pageId?: string | null, igId?: string | null): Contexto {
+  if (!pageId && !igId) return ctx;
+  const op = (ctx.opcoes || []).find(o => (pageId ? o.pageId === pageId : true) && (igId ? o.igId === igId : true));
+  if (!op) throw new ErroMeta("A página/Instagram escolhidos não estão disponíveis nesta conta de anúncio.");
+  return { ...ctx, pageId: op.pageId, igId: op.igId, igUsername: op.igUsername || (op.igId === ctx.igId ? ctx.igUsername : null) };
+}
 
 export class ErroMeta extends Error {
   constructor(msg: string, public detalhe?: any) { super(msg); }
@@ -108,7 +119,25 @@ export async function contextoConta(token: string, act: string): Promise<Context
   const spec = wpp?.creative?.object_story_spec;
   const boasVindas = spec?.video_data?.page_welcome_message || spec?.link_data?.page_welcome_message || null;
   const local = wpp?.adset?.targeting?.geo_locations?.custom_locations?.[0] || null;
-  return { token, act, pageId, igId, igUsername, boasVindas, dof: wpp?.creative?.degrees_of_freedom_spec || null, local, modelo: !!wpp };
+
+  // Opções de página/Instagram para escolher na tela: as usadas nos anúncios da conta + as páginas que a conta pode anunciar
+  const opcoes: OpcaoPerfil[] = [];
+  const add = (o: OpcaoPerfil) => {
+    const ja = opcoes.find(x => x.pageId === o.pageId && (x.igId || null) === (o.igId || null));
+    if (ja) { ja.usadoNosAnuncios = ja.usadoNosAnuncios || o.usadoNosAnuncios; ja.pageNome = ja.pageNome || o.pageNome; ja.igUsername = ja.igUsername || o.igUsername; }
+    else opcoes.push(o);
+  };
+  add({ pageId, pageNome: null, igId, igUsername, usadoNosAnuncios: !!qualquer });
+  for (const a of ads) {
+    const s = a.creative?.object_story_spec;
+    if (s?.page_id) add({ pageId: s.page_id, pageNome: null, igId: s.instagram_user_id || s.instagram_actor_id || null, igUsername: null, usadoNosAnuncios: true });
+  }
+  try {
+    const pages = (await get(`${act}/promote_pages?fields=id,name,instagram_business_account{id,username}&limit=25`, token)).data || [];
+    for (const p of pages) add({ pageId: p.id, pageNome: p.name || null, igId: p.instagram_business_account?.id || null, igUsername: p.instagram_business_account?.username || null, usadoNosAnuncios: false });
+    for (const o of opcoes) if (!o.pageNome) o.pageNome = pages.find((p: any) => p.id === o.pageId)?.name || null;
+  } catch { /* sem lista de páginas: fica com as dos anúncios */ }
+  return { token, act, pageId, igId, igUsername, boasVindas, dof: wpp?.creative?.degrees_of_freedom_spec || null, local, modelo: !!wpp, opcoes };
 }
 
 /** Sobe um vídeo do Drive para a conta de anúncio (em partes) e devolve o ID do vídeo no Meta. */
