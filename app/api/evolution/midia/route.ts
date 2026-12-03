@@ -12,15 +12,25 @@ export async function POST(req: NextRequest) {
 
     // Buscar config da agência
     const query = agencia_id
-      ? supabase.from("agencias").select("evolution_url,evolution_key").eq("id", agencia_id).single()
-      : supabase.from("agencias").select("evolution_url,evolution_key").eq("whatsapp_instancia", instancia).single();
+      ? supabase.from("agencias").select("evolution_url,evolution_key,parent_id").eq("id", agencia_id).single()
+      : supabase.from("agencias").select("evolution_url,evolution_key,parent_id").eq("whatsapp_instancia", instancia).single();
 
     const { data: agencia } = await query;
     if (!agencia) return NextResponse.json({ error: "Não configurado" }, { status: 400 });
 
-    const res = await fetch(`${agencia.evolution_url}/chat/getBase64FromMediaMessage/${instancia}`, {
+    // Agências filhas usam o servidor do WhatsApp da agência principal
+    let url = agencia.evolution_url || "";
+    let key = agencia.evolution_key || "";
+    if ((!url || !key) && agencia.parent_id) {
+      const { data: pai } = await supabase.from("agencias").select("evolution_url,evolution_key").eq("id", agencia.parent_id).single();
+      url = url || pai?.evolution_url || "";
+      key = key || pai?.evolution_key || "";
+    }
+    if (!url || !key) return NextResponse.json({ error: "Servidor do WhatsApp não configurado" }, { status: 400 });
+
+    const res = await fetch(`${url}/chat/getBase64FromMediaMessage/${instancia}`, {
       method: "POST",
-      headers: { "apikey": agencia.evolution_key, "Content-Type": "application/json" },
+      headers: { "apikey": key, "Content-Type": "application/json" },
       body: JSON.stringify({ message: { key: { id: mensagem_id } }, convertToMp4: false }),
     });
 
