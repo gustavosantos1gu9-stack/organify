@@ -611,6 +611,8 @@ function ChatLateral({ conversa, onClose }: { conversa: Conversa; onClose:()=>vo
         created_at: new Date().toISOString(),
       });
       console.log("[enviar] insert erro:", insertErr);
+      // Alguém da equipe respondeu pelo inbox: a IA sai dessa conversa
+      await supabase.from("conversas").update({ ia_ativada: false }).eq("id", conversa.id).eq("ia_ativada", true);
       setTexto("");
       setTimeout(carregar, 300);
     } finally { setEnviando(false); }

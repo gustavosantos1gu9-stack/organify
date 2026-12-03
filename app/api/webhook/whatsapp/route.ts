@@ -801,6 +801,22 @@ export async function POST(req: NextRequest) {
               await supabase.from("conversas").update({
                 ultima_mensagem: conteudo, ultima_mensagem_at: ultimaMsgAt,
               }).eq("id", conv.id);
+
+              // Profissional entrou na conversa pelo celular: a IA sai dessa conversa.
+              // Mensagens enviadas pela plataforma/API têm id começando com "3EB0" (não são humanas).
+              // Resposta automática do WhatsApp Business chega segundos depois da mensagem do lead: não conta.
+              if (!isHistorica && !String(msgId).toUpperCase().startsWith("3EB0")) {
+                const { data: ultLead } = await supabase.from("mensagens")
+                  .select("created_at").eq("conversa_id", conv.id).eq("de_mim", false)
+                  .order("created_at", { ascending: false }).limit(1).maybeSingle();
+                const segDesdeLead = ultLead ? (new Date(timestamp).getTime() - new Date(ultLead.created_at).getTime()) / 1000 : 9999;
+                const pareceAutomatica = segDesdeLead >= 0 && segDesdeLead < 5;
+                if (!pareceAutomatica) {
+                  const { data: desligou } = await supabase.from("conversas")
+                    .update({ ia_ativada: false }).eq("id", conv.id).eq("ia_ativada", true).select("id");
+                  if (desligou?.length) console.log(`[webhook-ia] profissional assumiu a conversa ${conv.id} — IA desativada`);
+                }
+              }
             }
             if (conteudo && !isHistorica) {
               const convIsCTWA = conv.contato_jid?.includes("@lid") || false;
