@@ -63,6 +63,41 @@ export default function DashboardMaster() {
     return () => { vivo = false; };
   }, [from, to]);
 
+  // Comercial (mesma base de Reuniões de vendas) e recebimentos em atraso (lançamentos futuros vencidos)
+  const [comercial, setComercial] = useState<{ agendamentos: number; reunioes: number; ticket: number } | null>(null);
+  const [atrasados, setAtrasados] = useState<{ clientes: number; valor: number } | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    (async () => {
+      try {
+        const agId = await getAgenciaId();
+        if (!agId) return;
+        const fim = `${to}T23:59:59.999`;
+        const equipe = '("Caroline Carneiro","Salx Digital Suporte","Nicolas Kich","Nico","Jacqueline Soares Beauty","Lala")';
+        const hojeStr = new Date().toISOString().split("T")[0];
+        const [reun, hist, novos, venc] = await Promise.all([
+          sbApp.from("conversas").select("id").eq("agencia_id", agId)
+            .in("etapa_jornada", ["Compareceu", "Fechou", "Comprou"])
+            .gte("etapa_alterada_at", from).lte("etapa_alterada_at", fim)
+            .not("contato_nome", "in", equipe),
+          sbApp.from("etapas_historico").select("conversa_id, etapa_nova").eq("agencia_id", agId)
+            .gte("created_at", from).lte("created_at", fim),
+          sbApp.from("clientes").select("valor_oportunidade").eq("agencia_id", agId)
+            .gte("created_at", from).lte("created_at", fim),
+          sbApp.from("lancamentos_futuros").select("cliente_id, valor").eq("agencia_id", agId)
+            .eq("tipo", "entrada").eq("pago", false).or("despesa.is.null,despesa.eq.false").lt("data_vencimento", hojeStr),
+        ]);
+        const agend = new Set((hist.data || []).filter((h: any) => /agend|comparec|fechou|comprou/i.test(h.etapa_nova || "")).map((h: any) => h.conversa_id)).size;
+        const vals = (novos.data || []).map((c: any) => Number(c.valor_oportunidade) || 0).filter(v => v > 0);
+        if (!vivo) return;
+        setComercial({ agendamentos: agend, reunioes: (reun.data || []).length, ticket: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0 });
+        const lv = venc.data || [];
+        setAtrasados({ clientes: new Set(lv.map((l: any) => l.cliente_id)).size, valor: lv.reduce((a: number, l: any) => a + (Number(l.valor) || 0), 0) });
+      } catch { /* mantém vazio */ }
+    })();
+    return () => { vivo = false; };
+  }, [from, to]);
+
   const [snapshots, setSnapshots] = useState<any[]>([]);
   const [controleClientes, setControleClientes] = useState<any[]>([]);
   const [todosChurns, setTodosChurns] = useState<any[]>([]);
@@ -199,7 +234,7 @@ export default function DashboardMaster() {
       {/* Resumo do mês (faixa escura do canvas) */}
       <Faixa
         contexto={`${from.split("-").reverse().join("/")} a ${to.split("-").reverse().join("/")}`}
-        titulo={`${fmt(kpis?.lucro ?? 0)} de lucro,`}
+        titulo={`${fmt(kpis?.total_entradas ?? 0)} de faturamento,`}
         destaque={`${novosClientes ?? 0} clientes novos`}
         link={{ label: "Ver movimentações", href: "/financeiro/movimentacoes" }}
         numeros={[
@@ -221,17 +256,18 @@ export default function DashboardMaster() {
         </Cartao>
         <Cartao titulo="Clientes" extra={<a className="ui-link" href="/clientes">Clientes do financeiro</a>}>
           <div className="fin-stats">
-            <Stat label="Inadimplentes" valor={kpis?.clientes_inadimplentes ?? 0} tom={(kpis?.clientes_inadimplentes ?? 0) > 0 ? "alerta" : undefined} />
-            <Stat label="Valor em aberto" valor={fmt(valorInadimplencia)} tom={valorInadimplencia > 0 ? "alerta" : undefined} />
+            <Stat label="Inadimplentes" valor={atrasados?.clientes ?? 0} tom={(atrasados?.clientes ?? 0) > 0 ? "alerta" : undefined} />
+            <Stat label="Valor em aberto" valor={fmt(atrasados?.valor ?? 0)} tom={(atrasados?.valor ?? 0) > 0 ? "alerta" : undefined} />
             <Stat label="Tempo médio antes de sair" valor={`${tempoMedioChurn} meses`} />
             <Stat label="CAC" valor={fmt(cac)} />
           </div>
         </Cartao>
-        <Cartao titulo="Comercial" extra={<a className="ui-link" href="/crm">CRM</a>}>
+        <Cartao titulo="Comercial" extra={<a className="ui-link" href="/reunioes-vendas">Reuniões de vendas</a>}>
           <div className="fin-stats">
-            <Stat label="Projeção de vendas" valor={fmt(projecaoVendas)} />
-            <Stat label="Taxa de conversão" valor={`${(() => { const base = (leads || []).filter(l => l.etapa === "proposta_enviada" || l.etapa === "ganho").length; const g = (leads || []).filter(l => l.etapa === "ganho").length; return base > 0 ? Math.round(g / base * 100) : 0; })()}%`} tom="ok" />
-            <Stat label="Taxa de no-show" valor={`${(() => { const ag = (leads || []).filter(l => ["reuniao_agendada", "nao_compareceu", "proposta_enviada", "ganho"].includes(l.etapa)).length; const ns = (leads || []).filter(l => l.etapa === "nao_compareceu").length; return ag > 0 ? Math.round(ns / ag * 100) : 0; })()}%`} tom="alerta" />
+            <Stat label="Vendas" valor={novosClientes ?? 0} />
+            <Stat label="Taxa de conversão" valor={`${comercial && comercial.reunioes > 0 ? Math.round((novosClientes ?? 0) / comercial.reunioes * 100) : 0}%`} tom="ok" />
+            <Stat label="Taxa de no-show" valor={`${comercial && comercial.agendamentos > 0 ? Math.max(0, Math.round((comercial.agendamentos - comercial.reunioes) / comercial.agendamentos * 100)) : 0}%`} tom="alerta" />
+            <Stat label="Ticket médio" valor={fmt(comercial?.ticket ?? 0)} />
           </div>
         </Cartao>
       </div>
