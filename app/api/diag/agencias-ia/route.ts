@@ -23,6 +23,12 @@ export async function GET(req: NextRequest) {
     .eq("openai_ativo", true).not("openai_horario_inicio", "is", null).not("openai_horario_fim", "is", null);
   const semFiltro = await supabase.from("agencias").select("nome, openai_ativo, openai_horario_inicio, openai_horario_fim")
     .in("nome", ["Katy", "Marcieli Giaretta"]);
+  const nomes = (r: any) => r.error ? `erro: ${r.error.message}` : (r.data || []).map((a: any) => a.nome);
+  const soAtivo = await supabase.from("agencias").select("nome").eq("openai_ativo", true);
+  const soInicio = await supabase.from("agencias").select("nome").not("openai_horario_inicio", "is", null);
+  const soFim = await supabase.from("agencias").select("nome").not("openai_horario_fim", "is", null);
+  const marcieli = await supabase.from("agencias").select("*").eq("id", "57c77b64-51c4-495e-b47b-191f2bcbf8f9").maybeSingle();
+  const camposIA = marcieli.data ? Object.fromEntries(Object.entries(marcieli.data).filter(([k]) => /^openai_(ativo|horario)|^ia_/.test(k))) : null;
   const host = (() => { try { return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "").host; } catch { return null; } })();
-  return NextResponse.json({ host, filtrada: { erro: filtrada.error?.message || null, linhas: filtrada.data }, semFiltro: { erro: semFiltro.error?.message || null, linhas: semFiltro.data } });
+  return NextResponse.json({ soAtivo: nomes(soAtivo), soInicio: nomes(soInicio), soFim: nomes(soFim), camposIA, host, filtrada: { erro: filtrada.error?.message || null, linhas: filtrada.data }, semFiltro: { erro: semFiltro.error?.message || null, linhas: semFiltro.data } });
 }
