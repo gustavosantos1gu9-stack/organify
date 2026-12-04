@@ -18,7 +18,6 @@ const PUBLIC_PATHS = [
   "/reconectar/",
   "/api/reconexao/",
   "/api/campanhas/teste",
-  "/api/diag/agencias-ia",
   "/privacidade",
   "/exclusao-de-dados",
 ];
