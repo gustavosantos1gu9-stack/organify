@@ -1192,12 +1192,37 @@ input[type="checkbox"], input[type="radio"] { height: auto; accent-color: var(--
 
 /* barra de controle */
 .rv-barra { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
-.rv-seg { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 999px;
+.rv-seg { position: relative; display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 4px; border-radius: 999px;
   background: #FFFFFF; box-shadow: 0 1px 2px rgba(10,24,38,.06), inset 0 0 0 1px var(--rv-linha); }
-.rv-seg::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px);
+.rv-seg::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3);
   border-radius: 999px; background: var(--rv-ink); box-shadow: 0 6px 16px rgba(10,24,38,.25);
   transition: transform .45s cubic-bezier(.3,1.3,.5,1); }
 .rv-seg[data-v="dash"]::before { transform: translateX(100%); }
+.rv-seg[data-v="anuncios"]::before { transform: translateX(200%); }
+
+/* Reuniões de vendas → Anúncios (ranking de públicos e criativos) */
+.ra-controles { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.ra-grupo { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: #FFFFFF; box-shadow: inset 0 0 0 1px var(--rv-linha); }
+.ra-grupo button { border: none; background: none; cursor: pointer; padding: 7px 16px; border-radius: 999px; font: 600 13px/1 var(--font-ui, inherit); color: var(--rv-ink2); }
+.ra-grupo button.on { background: #144E73; color: #FFFFFF; }
+.ra-grupo button:focus-visible { outline: 2px solid var(--rv-azul-cl); outline-offset: 2px; }
+.ra-check, .ra-min { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--rv-ink2); }
+.ra-min select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--rv-linha); background: #FFFFFF; font-size: 13px; }
+.ra-destaques { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ra-dest { display: flex; flex-direction: column; gap: 6px; }
+.ra-dest-l { font-size: 12px; color: var(--rv-ink3); }
+.ra-dest strong { font-size: 26px; color: #0A1826; line-height: 1.1; }
+.ra-dest strong.ra-dest-nome { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ra-dest-d { font-size: 12.5px; color: var(--rv-ink2); }
+.ra-rolagem { overflow-x: auto; }
+.ra-tabela th.n, .ra-tabela td.n { text-align: right; white-space: nowrap; }
+.ra-nome { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ra-top td { background: #EEF1F4; }
+.ra-taxa { display: inline-block; min-width: 40px; padding: 2px 8px; border-radius: 999px; }
+.ra-taxa.boa { background: #8CC6EC; color: #0A1826; font-weight: 600; }
+.ra-nota { margin: 10px 12px 0; font-size: 12px; color: var(--rv-ink3); }
+.ra-vazio { margin: 6px 12px 12px; font-size: 13.5px; color: var(--rv-ink2); }
+@media (max-width: 900px) { .ra-destaques { grid-template-columns: 1fr; } }
 .rv-seg button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   width: 128px; padding: 8px 0; border: none; background: none; cursor: pointer; border-radius: 999px;
   font: 600 13px/1 var(--font-ui, inherit); color: var(--rv-ink2); transition: color .3s ease; }

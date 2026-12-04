@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { ChevronLeft, ChevronRight, Edit2, X, Users, Calendar, Video, TrendingUp, Target, LayoutDashboard, List, AlertTriangle, Info } from "lucide-react";
 import { supabase, getAgenciaId } from "@/lib/hooks";
+import RankingAnuncios from "@/components/reunioes/RankingAnuncios";
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 
@@ -144,7 +145,7 @@ function matiz(nome: string) {
 
 export default function ReunioesVendasPage() {
   const hoje = new Date();
-  const [view, setView] = useState<"lista" | "dash">("lista");
+  const [view, setView] = useState<"lista" | "dash" | "anuncios">("lista");
   const [mes, setMes] = useState(hoje.getMonth() + 1);
   const [ano, setAno] = useState(hoje.getFullYear());
 
@@ -576,6 +577,9 @@ export default function ReunioesVendasPage() {
           <button role="tab" aria-selected={view === "dash"} className={view === "dash" ? "on" : ""} onClick={() => setView("dash")}>
             <LayoutDashboard size={14} /> Dashboard
           </button>
+          <button role="tab" aria-selected={view === "anuncios"} className={view === "anuncios" ? "on" : ""} onClick={() => setView("anuncios")}>
+            <Target size={14} /> Anúncios
+          </button>
         </div>
         <div className="rv-mes">
           <button onClick={prevMonth} aria-label="Mês anterior"><ChevronLeft size={16} /></button>
@@ -583,6 +587,12 @@ export default function ReunioesVendasPage() {
           <button onClick={nextMonth} aria-label="Próximo mês"><ChevronRight size={16} /></button>
         </div>
       </div>
+
+      {/* ══════════════════════ ANÚNCIOS ══════════════════════ */}
+      {view === "anuncios" && (
+        <RankingAnuncios key={"anuncios" + mesStr} mesStr={mesStr}
+          proxMes={mes === 12 ? `${ano + 1}-01-01` : `${ano}-${String(mes + 1).padStart(2, "0")}-01`} />
+      )}
 
       {/* ══════════════════════ LISTA ══════════════════════ */}
       {view === "lista" && (
