@@ -58,6 +58,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/cron/vigia-whatsapp",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/acompanhamento/auditoria",
       "schedule": "0 11-20 * * 1"
     }
