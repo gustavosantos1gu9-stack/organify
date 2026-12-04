@@ -31,7 +31,7 @@ export async function GET() {
       .not("openai_horario_fim", "is", null);
 
     if (errAg) log(`[ia-retomar] ERRO agências: ${errAg.message}`);
-    log(`[ia-retomar] agências com horário: ${agencias?.length || 0}`);
+    log(`[ia-retomar] agências com horário: ${agencias?.length || 0} (${(agencias || []).map(a => a.nome).join(", ")}) chave=${process.env.SUPABASE_SERVICE_ROLE_KEY ? "service" : "anon"}`);
 
     if (!agencias?.length) return NextResponse.json({ ok: true, processadas: 0, debug: debugLog });
 
