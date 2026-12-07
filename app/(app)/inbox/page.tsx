@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { limpar, ehId, nomesAnuncio } from "@/lib/anuncios";
 import { Search, RefreshCw, Eye, Send, X, Filter, MessageCircle, ChevronDown, UserPlus, Upload, Zap, AlertTriangle } from "lucide-react";
 import { supabase, getAgenciaId } from "@/lib/hooks";
 
@@ -815,7 +816,7 @@ function SearchSelect({ value, onChange, options, placeholder }: { value: string
 }
 
 // Painel de filtros avançados
-function FiltrosAvancados({ conversas, filtros, onChange, onClose, etapas }: { conversas: Conversa[]; filtros: any; onChange:(f:any)=>void; onClose:()=>void; etapas: EtapaJornada[] }) {
+function FiltrosAvancados({ conversas, filtros, onChange, onClose, etapas, anuncioDe }: { conversas: Conversa[]; filtros: any; onChange:(f:any)=>void; onClose:()=>void; etapas: EtapaJornada[]; anuncioDe: (c: Conversa) => { campanha: string; publico: string; anuncio: string } }) {
   const [local, setLocal] = useState(filtros);
   const set = (k: string, v: string) => setLocal((f: any) => ({ ...f, [k]: v }));
 
@@ -826,14 +827,17 @@ function FiltrosAvancados({ conversas, filtros, onChange, onClose, etapas }: { c
   const mediums = uniq(conversas.map(c=>c.utm_medium));
   const origens = uniq(conversas.map(c=>c.origem));
 
-  // Campanhas/Conjuntos/Criativos — mesclar Meta Ads API + leads + conversas
-  const convCampanhas = uniq(conversas.map(c => c.utm_campaign));
-  const convConjuntos = uniq(conversas.map(c => c.utm_content));
-  const convAnuncios = uniq(conversas.map(c => (c as any).nome_anuncio));
+  // Campanhas/Conjuntos/Criativos — mesclar Meta Ads API + leads + conversas (com nome no lugar do ID)
+  const rotulos = useMemo(() => conversas.map(anuncioDe), [conversas, anuncioDe]);
+  const convCampanhas = uniq(rotulos.map(r => r.campanha));
+  const convConjuntos = uniq(rotulos.map(r => r.publico));
+  const convAnuncios = uniq(rotulos.map(r => r.anuncio));
 
-  const [campanhas, setCampanhas] = useState<string[]>(convCampanhas);
-  const [conjuntos, setConjuntos] = useState<string[]>(convConjuntos);
-  const [anuncios, setAnuncios] = useState<string[]>(convAnuncios);
+  const [extra, setExtra] = useState<{ camps: string[]; conj: string[]; anun: string[] }>({ camps: [], conj: [], anun: [] });
+  const semId = (a: string[]) => a.filter(v => !ehId(v)).map(limpar);
+  const campanhas = useMemo(() => uniq([...semId(extra.camps), ...convCampanhas]), [extra, convCampanhas.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const conjuntos = useMemo(() => uniq([...semId(extra.conj), ...convConjuntos]), [extra, convConjuntos.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const anuncios = useMemo(() => uniq([...semId(extra.anun), ...convAnuncios]), [extra, convAnuncios.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     async function loadAds() {
@@ -872,10 +876,8 @@ function FiltrosAvancados({ conversas, filtros, onChange, onClose, etapas }: { c
         leadAnun = leads.map(l => l.utm_term).filter(Boolean);
       }
 
-      // Mesclar todas as fontes: Meta API + leads + conversas
-      setCampanhas(uniq([...metaCamps, ...leadCamps, ...convCampanhas]));
-      setConjuntos(uniq([...metaConj, ...leadConj, ...convConjuntos]));
-      setAnuncios(uniq([...metaCriativos, ...leadAnun, ...convAnuncios]));
+      // Mesclar todas as fontes: Meta API + leads (as conversas entram pelos rótulos acima)
+      setExtra({ camps: [...metaCamps, ...leadCamps], conj: [...metaConj, ...leadConj], anun: [...metaCriativos, ...leadAnun] });
     }
     loadAds();
   }, []);
@@ -1230,6 +1232,43 @@ export default function InboxPage() {
     return()=>{ if(channel) supabase.removeChannel(channel); if (espera) clearTimeout(espera); };
   },[]);
 
+  // Campanha, público e criativo de cada conversa, com o nome do Meta no lugar do ID
+  const [nomesIds, setNomesIds] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const ids = new Set<string>();
+    for (const c of conversas) {
+      const n = nomesAnuncio(c);
+      for (const v of [n.campanha, n.publico, n.anuncio]) if (v && ehId(v) && !(v in nomesIds)) ids.add(v);
+    }
+    if (!ids.size) return;
+    let vivo = true;
+    (async () => {
+      const { data: s } = await supabase.auth.getSession();
+      const lista = Array.from(ids);
+      const achados: Record<string, string> = {};
+      for (let i = 0; i < lista.length; i += 80) {
+        try {
+          const r = await fetch("/api/meta/nomes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${s?.session?.access_token || ""}` },
+            body: JSON.stringify({ ids: lista.slice(i, i + 80) }),
+          });
+          const j = await r.json();
+          Object.assign(achados, j?.nomes || {});
+        } catch { /* mantém o ID */ }
+      }
+      for (const id of lista) if (!(id in achados)) achados[id] = ""; // não pergunta de novo
+      if (vivo) setNomesIds(prev => ({ ...prev, ...achados }));
+    })();
+    return () => { vivo = false; };
+  }, [conversas]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const anuncioDe = useCallback((c: Conversa) => {
+    const n = nomesAnuncio(c);
+    const rotulo = (v: string) => (v && ehId(v) && nomesIds[v] ? limpar(nomesIds[v]) : v);
+    return { campanha: rotulo(n.campanha), publico: rotulo(n.publico), anuncio: rotulo(n.anuncio) };
+  }, [nomesIds]);
+
   const filtradas = conversas.filter(c => {
     const matchBusca = c.contato_nome?.toLowerCase().includes(busca.toLowerCase()) || c.contato_numero.includes(busca);
     const f = filtros;
@@ -1240,10 +1279,13 @@ export default function InboxPage() {
     }
     if (f.etapas?.length && !f.etapas.includes(c.etapa_jornada)) return false;
     if (f.etapa && c.etapa_jornada !== f.etapa) return false;
-    if (f.campanha && c.utm_campaign !== f.campanha) return false;
-    if (f.conjunto && c.utm_content !== f.conjunto) return false;
+    if (f.campanha || f.conjunto || f.anuncio) {
+      const a = anuncioDe(c);
+      if (f.campanha && a.campanha !== f.campanha && c.utm_campaign !== f.campanha) return false;
+      if (f.conjunto && a.publico !== f.conjunto && c.utm_content !== f.conjunto) return false;
+      if (f.anuncio && a.anuncio !== f.anuncio && (c as any).nome_anuncio !== f.anuncio) return false;
+    }
     if (f.link && c.link_nome !== f.link) return false;
-    if (f.anuncio && (c as any).nome_anuncio !== f.anuncio) return false;
     if (f.utmSource && c.utm_source !== f.utmSource) return false;
     if (f.utmMedium && c.utm_medium !== f.utmMedium) return false;
     if (f.dataPrimeiraDe) { const dp = c.primeira_mensagem_at || c.created_at; if (!dp) return false; if (toLocalDate(dp) < f.dataPrimeiraDe) return false; }
@@ -1554,7 +1596,7 @@ export default function InboxPage() {
         )}
       </div>
 
-      {filtrosAbertos && <FiltrosAvancados conversas={conversas} filtros={filtros} onChange={setFiltros} onClose={()=>setFiltrosAbertos(false)} etapas={etapas}/>}
+      {filtrosAbertos && <FiltrosAvancados conversas={conversas} filtros={filtros} onChange={setFiltros} onClose={()=>setFiltrosAbertos(false)} etapas={etapas} anuncioDe={anuncioDe}/>}
       {detalhes && <DetalhesModal conversa={detalhes} etapas={etapas} onClose={()=>setDetalhes(null)}
         onEtapaChange={etapa=>setConversas(prev=>prev.map(c=>c.id===detalhes.id?{...c,etapa_jornada:etapa}:c))}
         onConversaUpdate={updates=>{setConversas(prev=>prev.map(c=>c.id===detalhes.id?{...c,...updates}:c));setDetalhes(d=>d?{...d,...updates}:d);}}

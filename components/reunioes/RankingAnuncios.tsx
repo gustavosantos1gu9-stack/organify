@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { supabase, getAgenciaId } from "@/lib/hooks";
+import { limpar, ehId, nomesAnuncio } from "@/lib/anuncios";
 
 /**
  * Ranking por origem (formulário), campanha, público (conjunto) e criativo (anúncio).
@@ -13,37 +14,19 @@ import { supabase, getAgenciaId } from "@/lib/hooks";
  */
 
 type Agrupar = "origem" | "campanha" | "conjunto" | "anuncio";
-type Linha = { nome: string; leads: number; agendou: number; reunioes: number; vendas: number };
+type Linha = { nome: string; leads: number; agendou: number; reunioes: number; vendas: number; ids: Set<string>; brutos: Set<string>; gasto?: number | null };
+type ItemGasto = { id: string; nome: string; gasto: number };
+type Investimento = { campanhas: ItemGasto[]; conjuntos: ItemGasto[]; anuncios: ItemGasto[]; total: number } | null;
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: v >= 100 ? 0 : 2 });
+const custo = (gasto: number | null | undefined, qtd: number) => (gasto && qtd > 0 ? brl(gasto / qtd) : "—");
 
 const EQUIPE = ["Caroline Carneiro", "Salx Digital Suporte", "Nicolas Kich", "Nico", "Jacqueline Soares Beauty", "Lala"];
 const FONTES_ANUNCIO = ["ig", "instagram", "facebook", "fb", "meta", "an", "msg"];
 const NAO_ANUNCIO = ["BIO", "SOCIAL SELLING", "ESTUDO DE CASO"];
 const CAMPOS = "id, contato_nome, etapa_jornada, etapa_alterada_at, created_at, origem, utm_source, utm_campaign, utm_term, utm_content, nome_anuncio, meta_ad_id, ctwa_clid";
 
-// "AD1 VIDEO — Cópia — Cópia" e "AD1 VIDEO" contam juntos
-const limpar = (s: string | null | undefined) =>
-  (s || "").replace(/\s*[—-]\s*c[óo]pia/gi, "").replace(/\s+/g, " ").trim();
-const ehUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(s);
-const ehId = (s: string) => /^\d{10,25}$/.test(s);
-const ehPublico = (s: string) => s.startsWith("["); // padrão Salx: [LALMSG] [IPHONE] ...
-
-/** Cada origem grava os campos de um jeito: separa público (conjunto) e criativo (anúncio). */
-function nomes(c: any) {
-  const ad = limpar(c.nome_anuncio);
-  let t = limpar(c.utm_term); if (ehUuid(t)) t = "";
-  let ct = limpar(c.utm_content);
-  // Anúncios antigos: "[ABERTO] [25-41] [IG] [FD]_AD4 CARROSSEL ELIANE" (público_anúncio no mesmo campo)
-  let adJunto = "";
-  const corte = ct.lastIndexOf("]_");
-  if (corte > 0) { adJunto = ct.slice(corte + 2).trim(); ct = ct.slice(0, corte + 1).trim(); }
-  const cand = [t, ct].filter(x => x && x !== ad);
-  const publico = cand.find(ehPublico) || (t && t !== ct && !ehPublico(t) && ad ? "" : t) || "";
-  const anuncio = ad || adJunto
-    || (ct && !ehPublico(ct) && ct !== publico ? ct : "")
-    || (t && !ehPublico(t) && t !== publico ? t : "");
-  const origem = (c.origem || "").replace(/^Formulário:\s*/i, "Formulário ").trim();
-  return { publico, anuncio, campanha: limpar(c.utm_campaign), origem };
-}
+const nomes = nomesAnuncio;
 
 function deAnuncio(c: any) {
   if (c.meta_ad_id || c.ctwa_clid || c.nome_anuncio) return true;
@@ -62,6 +45,31 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
   const [soAnuncios, setSoAnuncios] = useState(true);
   const [minLeads, setMinLeads] = useState(1);
   const [nomesMeta, setNomesMeta] = useState<Record<string, string>>({});
+  const [invest, setInvest] = useState<Investimento>(null);
+  const [investErro, setInvestErro] = useState("");
+  const [aberta, setAberta] = useState<string | null>(null);
+
+  // Valor gasto na conta de anúncios no mês (Meta)
+  useEffect(() => {
+    let vivo = true;
+    setInvest(null); setInvestErro("");
+    (async () => {
+      try {
+        const agId = await getAgenciaId();
+        const { data: s } = await supabase.auth.getSession();
+        const r = await fetch("/api/meta/investimento", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${s?.session?.access_token || ""}` },
+          body: JSON.stringify({ mes: mesStr, agencia_id: agId }),
+        });
+        const j = await r.json();
+        if (!vivo) return;
+        if (j?.campanhas) setInvest(j);
+        else setInvestErro(j?.error || "Não foi possível buscar o investimento no Meta.");
+      } catch { if (vivo) setInvestErro("Não foi possível buscar o investimento no Meta."); }
+    })();
+    return () => { vivo = false; };
+  }, [mesStr]);
 
   useEffect(() => {
     let vivo = true;
@@ -100,7 +108,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
   const linhas = useMemo(() => {
     if (!dados) return [];
     const mapa = new Map<string, Linha>();
-    const somar = (id: string, campo: keyof Omit<Linha, "nome">) => {
+    const somar = (id: string, campo: "leads" | "agendou" | "reunioes" | "vendas") => {
       const c = dados.conv.get(id);
       if (!c) return;
       const anuncio = deAnuncio(c);
@@ -109,8 +117,10 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
       const bruto = agrupar === "origem" ? n.origem : agrupar === "campanha" ? n.campanha : agrupar === "conjunto" ? n.publico : n.anuncio;
       const nome = bruto || (agrupar === "origem" ? "Sem origem" : "Sem nome registrado");
       const chave = nome.toUpperCase();
-      const l = mapa.get(chave) || { nome, leads: 0, agendou: 0, reunioes: 0, vendas: 0 };
+      const l = mapa.get(chave) || { nome, leads: 0, agendou: 0, reunioes: 0, vendas: 0, ids: new Set<string>(), brutos: new Set<string>() };
       l[campo]++;
+      l.ids.add(id);
+      if (bruto) l.brutos.add(bruto);
       mapa.set(chave, l);
     };
     dados.leads.forEach(id => somar(id, "leads"));
@@ -143,6 +153,19 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
 
   const mostrar = (n: string) => (ehId(n) ? (nomesMeta[n] ? limpar(nomesMeta[n]) : `ID ${n}`) : n);
 
+  // Gasto do Meta no nível que está sendo visto, por ID e por nome (cópias somam juntas)
+  const gastos = useMemo(() => {
+    const lista = !invest ? [] : agrupar === "campanha" ? invest.campanhas : agrupar === "conjunto" ? invest.conjuntos : agrupar === "anuncio" ? invest.anuncios : [];
+    const porId = new Map<string, number>(), porNome = new Map<string, number>(), nomeDe = new Map<string, string>();
+    for (const g of lista) {
+      porId.set(g.id, (porId.get(g.id) || 0) + g.gasto);
+      const k = limpar(g.nome).toUpperCase();
+      porNome.set(k, (porNome.get(k) || 0) + g.gasto);
+      if (!nomeDe.has(k)) nomeDe.set(k, limpar(g.nome));
+    }
+    return { porId, porNome, nomeDe, ativo: !!invest && agrupar !== "origem" };
+  }, [invest, agrupar]);
+
   // Depois de trocar ID por nome, junta itens que ficaram com o mesmo nome
   const linhasNomeadas = useMemo(() => {
     const m = new Map<string, Linha>();
@@ -150,14 +173,36 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
       const nome = mostrar(l.nome);
       const k = nome.toUpperCase();
       const a = m.get(k);
-      if (a) { a.leads += l.leads; a.agendou += l.agendou; a.reunioes += l.reunioes; a.vendas += l.vendas; }
-      else m.set(k, { ...l, nome });
+      if (a) {
+        a.leads += l.leads; a.agendou += l.agendou; a.reunioes += l.reunioes; a.vendas += l.vendas;
+        l.ids.forEach(i => a.ids.add(i)); l.brutos.forEach(b => a.brutos.add(b));
+      } else m.set(k, { ...l, nome, ids: new Set(l.ids), brutos: new Set(l.brutos) });
     }
-    return Array.from(m.values()).sort((a, b) => b.vendas - a.vendas || b.reunioes - a.reunioes || b.leads - a.leads);
-  }, [linhas, nomesMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (gastos.ativo) {
+      const usados = new Set<string>();
+      m.forEach((l, k) => {
+        if (/^(SEM NOME REGISTRADO)$/.test(k)) { l.gasto = null; return; }
+        let g = gastos.porNome.get(k);
+        if (g !== undefined) usados.add(k);
+        else {
+          let soma = 0, achou = false;
+          l.brutos.forEach(b => { const v = gastos.porId.get(b); if (v !== undefined) { soma += v; achou = true; } });
+          g = achou ? soma : 0;
+        }
+        l.gasto = g;
+      });
+      // O que gastou no mês e não trouxe nenhum lead registrado também aparece
+      gastos.porNome.forEach((g, k) => {
+        if (g <= 0 || usados.has(k) || m.has(k)) return;
+        m.set(k, { nome: gastos.nomeDe.get(k) || k, leads: 0, agendou: 0, reunioes: 0, vendas: 0, ids: new Set(), brutos: new Set(), gasto: g });
+      });
+    }
+    return Array.from(m.values()).sort((a, b) => b.vendas - a.vendas || b.reunioes - a.reunioes || b.leads - a.leads || (b.gasto || 0) - (a.gasto || 0));
+  }, [linhas, nomesMeta, gastos]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = linhasNomeadas.reduce((t, l) => ({ leads: t.leads + l.leads, agendou: t.agendou + l.agendou, reunioes: t.reunioes + l.reunioes, vendas: t.vendas + l.vendas }), { leads: 0, agendou: 0, reunioes: 0, vendas: 0 });
-  const visiveis = linhasNomeadas.filter(l => l.leads >= minLeads || l.reunioes > 0 || l.vendas > 0);
+  const totalGasto = invest?.total || 0;
+  const visiveis = linhasNomeadas.filter(l => l.leads >= minLeads || l.reunioes > 0 || l.vendas > 0 || (l.gasto || 0) > 0);
   const escondidas = linhasNomeadas.length - visiveis.length;
 
   const comNome = visiveis.filter(l => !/^(Sem nome registrado|Sem origem)$/.test(l.nome));
@@ -194,6 +239,13 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
               <span className="ra-dest-l">{soAnuncios ? "Resultado dos anúncios no mês" : "Resultado de todas as origens no mês"}</span>
               <strong>{total.vendas} {total.vendas === 1 ? "venda" : "vendas"}</strong>
               <span className="ra-dest-d">{total.leads} leads · {total.agendou} agendaram · {total.reunioes} reuniões</span>
+              {totalGasto > 0 && (
+                <span className="ra-dest-d">
+                  {brl(totalGasto)} investidos · {custo(totalGasto, total.leads)} por lead · {custo(totalGasto, total.reunioes)} por reunião · <b>{custo(totalGasto, total.vendas)} por venda</b>
+                </span>
+              )}
+              {!invest && !investErro && <span className="ra-dest-d">Buscando investimento no Meta…</span>}
+              {investErro && <span className="ra-dest-d">{investErro}</span>}
             </div>
             <div className="rv-card ra-dest">
               <span className="ra-dest-l">Mais vendas</span>
@@ -220,21 +272,60 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
                       <th>{ROTULO[agrupar][1]}</th>
                       <th className="n">Leads</th><th className="n">Agendaram</th><th className="n">Reuniões</th><th className="n">Vendas</th>
                       <th className="n">Reunião → venda</th><th className="n">Lead → reunião</th>
+                      {gastos.ativo && <>
+                        <th className="n">Investido</th><th className="n">Por lead</th><th className="n">Por agendamento</th><th className="n">Por reunião</th><th className="n">Por venda</th>
+                      </>}
                     </tr>
                   </thead>
                   <tbody>
                     {visiveis.map(l => {
                       const rv = pct(l.vendas, l.reunioes), lr = pct(l.reunioes, l.leads);
+                      const abertaAqui = aberta === l.nome;
+                      const colunas = 7 + (gastos.ativo ? 5 : 0);
                       return (
-                        <tr key={l.nome} className={l === melhorVenda ? "ra-top" : ""}>
-                          <td className="ra-nome" title={l.nome}>{l.nome}</td>
-                          <td className="n">{l.leads}</td>
-                          <td className="n">{l.agendou}</td>
-                          <td className="n">{l.reunioes}</td>
-                          <td className="n"><b>{l.vendas}</b></td>
-                          <td className="n"><span className={`ra-taxa ${rv !== null && rv >= 50 ? "boa" : ""}`}>{rv === null ? "—" : `${rv}%`}</span></td>
-                          <td className="n">{lr === null ? "—" : `${lr}%`}</td>
-                        </tr>
+                        <Fragment key={l.nome}>
+                          <tr className={`ra-linha ${l === melhorVenda ? "ra-top" : ""} ${abertaAqui ? "ra-aberta" : ""}`}
+                            onClick={() => l.ids.size && setAberta(abertaAqui ? null : l.nome)}
+                            tabIndex={l.ids.size ? 0 : -1}
+                            onKeyDown={e => { if ((e.key === "Enter" || e.key === " ") && l.ids.size) { e.preventDefault(); setAberta(abertaAqui ? null : l.nome); } }}
+                            aria-expanded={l.ids.size ? abertaAqui : undefined}>
+                            <td className="ra-nome" title={l.ids.size ? `${l.nome} — clique para ver os leads` : l.nome}>
+                              {l.ids.size > 0 && <span className="ra-seta" aria-hidden>{abertaAqui ? "▾" : "▸"}</span>}{l.nome}
+                            </td>
+                            <td className="n">{l.leads}</td>
+                            <td className="n">{l.agendou}</td>
+                            <td className="n">{l.reunioes}</td>
+                            <td className="n"><b>{l.vendas}</b></td>
+                            <td className="n"><span className={`ra-taxa ${rv !== null && rv >= 50 ? "boa" : ""}`}>{rv === null ? "—" : `${rv}%`}</span></td>
+                            <td className="n">{lr === null ? "—" : `${lr}%`}</td>
+                            {gastos.ativo && <>
+                              <td className="n">{l.gasto == null ? "—" : brl(l.gasto)}</td>
+                              <td className="n">{custo(l.gasto, l.leads)}</td>
+                              <td className="n">{custo(l.gasto, l.agendou)}</td>
+                              <td className="n">{custo(l.gasto, l.reunioes)}</td>
+                              <td className="n"><b>{custo(l.gasto, l.vendas)}</b></td>
+                            </>}
+                          </tr>
+                          {abertaAqui && dados && (
+                            <tr className="ra-detalhe">
+                              <td colSpan={colunas}>
+                                <ul className="ra-leads">
+                                  {Array.from(l.ids).map(id => dados.conv.get(id)).filter(Boolean).map((c: any) => {
+                                    const n = nomes(c);
+                                    const marca = dados.vendas.has(c.id) ? "Venda" : dados.reunioes.has(c.id) ? "Reunião" : dados.agendou.has(c.id) ? "Agendou" : "Lead";
+                                    return (
+                                      <li key={c.id}>
+                                        <span className="ra-lead-nome">{c.contato_nome || "Sem nome"}</span>
+                                        <span className={`ra-lead-marca m-${marca.toLowerCase()}`}>{marca}</span>
+                                        <span className="ra-lead-info">{[n.origem, n.campanha && agrupar !== "campanha" ? `campanha ${mostrar(n.campanha)}` : "", c.etapa_jornada, new Date(c.created_at).toLocaleDateString("pt-BR")].filter(Boolean).join(" · ")}</span>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })}
                   </tbody>
@@ -242,7 +333,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
               </div>
             )}
             {escondidas > 0 && <p className="ra-nota">{escondidas} {escondidas === 1 ? "item" : "itens"} com menos de {minLeads} leads e sem reunião ou venda no mês não {escondidas === 1 ? "aparece" : "aparecem"}.</p>}
-            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.</p>
+            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido é o valor gasto no Meta no mês; custos dividem esse valor pelo número de leads, agendamentos, reuniões e vendas da linha. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
           </section>
         </>
       )}

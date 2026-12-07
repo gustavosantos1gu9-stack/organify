@@ -1223,6 +1223,19 @@ input[type="checkbox"], input[type="radio"] { height: auto; accent-color: var(--
 .ra-nota { margin: 10px 12px 0; font-size: 12px; color: var(--rv-ink3); }
 .ra-vazio { margin: 6px 12px 12px; font-size: 13.5px; color: var(--rv-ink2); }
 @media (max-width: 900px) { .ra-destaques { grid-template-columns: 1fr; } }
+.ra-linha { cursor: pointer; }
+.ra-linha:hover td { background: #F3F5F7; }
+.ra-linha:focus-visible { outline: 2px solid #8CC6EC; outline-offset: -2px; }
+.ra-aberta td { background: #EEF1F4; }
+.ra-seta { display: inline-block; width: 14px; color: #1C6CA6; }
+.ra-detalhe td { background: #F3F5F7; padding: 8px 16px 14px; }
+.ra-leads { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ra-leads li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; flex-wrap: wrap; }
+.ra-lead-nome { font-weight: 600; color: #0A1826; }
+.ra-lead-marca { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #FFFFFF; box-shadow: inset 0 0 0 1px #8CC6EC; color: #144E73; }
+.ra-lead-marca.m-venda { background: #144E73; color: #FFFFFF; box-shadow: none; }
+.ra-lead-marca.m-reunião { background: #8CC6EC; color: #0A1826; box-shadow: none; }
+.ra-lead-info { color: var(--rv-ink3); font-size: 12.5px; }
 .rv-seg button { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   width: 128px; padding: 8px 0; border: none; background: none; cursor: pointer; border-radius: 999px;
   font: 600 13px/1 var(--font-ui, inherit); color: var(--rv-ink2); transition: color .3s ease; }
