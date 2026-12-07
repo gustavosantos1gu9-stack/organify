@@ -137,6 +137,30 @@ export async function POST(req: NextRequest) {
       });
 
       if (errRp) console.error("[formularios/resposta] Erro rastreamentos_pendentes:", errRp);
+
+      // 5b. Contato que já existia: o rastreio passa a ser o deste envio (último toque)
+      // e a data do rastreio marca que ele voltou pelo anúncio neste mês.
+      if (!cliente_externo_id && phoneNorm.length >= 10) {
+        try {
+          const { data: existentes } = await supabase.from("conversas")
+            .select("id").eq("agencia_id", agencia_id)
+            .like("contato_numero", `%${phoneNorm.slice(-8)}`)
+            .lt("created_at", new Date(Date.now() - 60 * 60 * 1000).toISOString())
+            .limit(3);
+          for (const c of existentes || []) {
+            await supabase.from("conversas").update({
+              origem: `Formulário: ${form_nome || "SALX"}`,
+              utm_source: utm_source || "salx_form",
+              utm_medium: utm_medium || "formulario",
+              utm_campaign: utmCampaignFinal || form_nome || null,
+              utm_content: utmContentFinal || null,
+              utm_term: utmTermFinal || null,
+              ...(fbclid ? { fbclid } : {}),
+              rastreio_at: new Date().toISOString(),
+            }).eq("id", c.id);
+          }
+        } catch (e) { console.error("[formularios/resposta] erro ao atualizar rastreio do contato existente:", e); }
+      }
     }
 
     // 6. Notificar via WhatsApp (server-side, não depende do browser do lead)

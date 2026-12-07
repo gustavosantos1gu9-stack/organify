@@ -85,7 +85,8 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
       if (!agId) return;
       const [entraram, resultados, hist] = await Promise.all([
         supabase.from("conversas").select(CAMPOS).eq("agencia_id", agId)
-          .gte("created_at", `${mesStr}-01`).lt("created_at", proxMes).limit(5000),
+          // Lead do mês: conversa nova no mês, ou contato antigo que voltou pelo anúncio no mês (rastreio_at)
+          .or(`and(created_at.gte.${mesStr}-01,created_at.lt.${proxMes}),and(rastreio_at.gte.${mesStr}-01,rastreio_at.lt.${proxMes})`).limit(5000),
         supabase.from("conversas").select(CAMPOS).eq("agencia_id", agId)
           .in("etapa_jornada", ["Compareceu", "Fechou", "Comprou"])
           .gte("etapa_alterada_at", `${mesStr}-01`).lt("etapa_alterada_at", proxMes).limit(5000),
@@ -349,7 +350,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
               </div>
             )}
             {escondidas > 0 && <p className="ra-nota">{escondidas} {escondidas === 1 ? "item" : "itens"} com menos de {minLeads} leads e sem reunião ou venda no mês não {escondidas === 1 ? "aparece" : "aparecem"}.</p>}
-            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido e Leads no Meta vêm do Meta (formulários enviados no mês). A coluna Leads conta só quem virou conversa nova no mês: quem já era contato, enviou o formulário duas vezes ou não chamou no WhatsApp fica de fora. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
+            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido e Leads no Meta vêm do Meta (formulários enviados no mês). A coluna Leads conta quem virou conversa no mês, inclusive contatos antigos que voltaram pelo formulário (o rastreio deles passa a ser o último); quem enviou o formulário duas vezes ou não chamou no WhatsApp fica de fora. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
           </section>
         </>
       )}
