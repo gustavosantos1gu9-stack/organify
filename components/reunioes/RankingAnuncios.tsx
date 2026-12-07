@@ -14,8 +14,8 @@ import { limpar, ehId, nomesAnuncio } from "@/lib/anuncios";
  */
 
 type Agrupar = "origem" | "campanha" | "conjunto" | "anuncio";
-type Linha = { nome: string; leads: number; agendou: number; reunioes: number; vendas: number; ids: Set<string>; brutos: Set<string>; gasto?: number | null };
-type ItemGasto = { id: string; nome: string; gasto: number };
+type Linha = { nome: string; leads: number; agendou: number; reunioes: number; vendas: number; ids: Set<string>; brutos: Set<string>; gasto?: number | null; leadsMeta?: number | null };
+type ItemGasto = { id: string; nome: string; gasto: number; leadsMeta?: number };
 type Investimento = { campanhas: ItemGasto[]; conjuntos: ItemGasto[]; anuncios: ItemGasto[]; total: number } | null;
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: v >= 100 ? 0 : 2 });
@@ -64,7 +64,13 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
         });
         const j = await r.json();
         if (!vivo) return;
-        if (j?.campanhas) setInvest(j);
+        if (j?.campanhas) {
+          setInvest(j);
+          // Os IDs que chegaram nos leads ganham o nome direto do Meta (evita a mesma linha aparecer duas vezes)
+          const n: Record<string, string> = {};
+          for (const it of [...j.campanhas, ...j.conjuntos, ...j.anuncios]) if (it.id && it.nome) n[it.id] = it.nome;
+          setNomesMeta(prev => ({ ...prev, ...n }));
+        }
         else setInvestErro(j?.error || "Não foi possível buscar o investimento no Meta.");
       } catch { if (vivo) setInvestErro("Não foi possível buscar o investimento no Meta."); }
     })();
@@ -157,13 +163,15 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
   const gastos = useMemo(() => {
     const lista = !invest ? [] : agrupar === "campanha" ? invest.campanhas : agrupar === "conjunto" ? invest.conjuntos : agrupar === "anuncio" ? invest.anuncios : [];
     const porId = new Map<string, number>(), porNome = new Map<string, number>(), nomeDe = new Map<string, string>();
+    const leadsMetaNome = new Map<string, number>();
     for (const g of lista) {
       porId.set(g.id, (porId.get(g.id) || 0) + g.gasto);
       const k = limpar(g.nome).toUpperCase();
       porNome.set(k, (porNome.get(k) || 0) + g.gasto);
+      leadsMetaNome.set(k, (leadsMetaNome.get(k) || 0) + (g.leadsMeta || 0));
       if (!nomeDe.has(k)) nomeDe.set(k, limpar(g.nome));
     }
-    return { porId, porNome, nomeDe, ativo: !!invest && agrupar !== "origem" };
+    return { porId, porNome, nomeDe, leadsMetaNome, ativo: !!invest && agrupar !== "origem" };
   }, [invest, agrupar]);
 
   // Depois de trocar ID por nome, junta itens que ficaram com o mesmo nome
@@ -190,11 +198,12 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
           g = achou ? soma : 0;
         }
         l.gasto = g;
+        l.leadsMeta = gastos.leadsMetaNome.get(k) ?? null;
       });
       // O que gastou no mês e não trouxe nenhum lead registrado também aparece
       gastos.porNome.forEach((g, k) => {
         if (g <= 0 || usados.has(k) || m.has(k)) return;
-        m.set(k, { nome: gastos.nomeDe.get(k) || k, leads: 0, agendou: 0, reunioes: 0, vendas: 0, ids: new Set(), brutos: new Set(), gasto: g });
+        m.set(k, { nome: gastos.nomeDe.get(k) || k, leads: 0, agendou: 0, reunioes: 0, vendas: 0, ids: new Set(), brutos: new Set(), gasto: g, leadsMeta: gastos.leadsMetaNome.get(k) ?? null });
       });
     }
     return Array.from(m.values()).sort((a, b) => b.vendas - a.vendas || b.reunioes - a.reunioes || b.leads - a.leads || (b.gasto || 0) - (a.gasto || 0));
@@ -202,6 +211,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
 
   const total = linhasNomeadas.reduce((t, l) => ({ leads: t.leads + l.leads, agendou: t.agendou + l.agendou, reunioes: t.reunioes + l.reunioes, vendas: t.vendas + l.vendas }), { leads: 0, agendou: 0, reunioes: 0, vendas: 0 });
   const totalGasto = invest?.total || 0;
+  const totalLeadsMeta = (invest?.campanhas || []).reduce((s, c) => s + (c.leadsMeta || 0), 0);
   const visiveis = linhasNomeadas.filter(l => l.leads >= minLeads || l.reunioes > 0 || l.vendas > 0 || (l.gasto || 0) > 0);
   const escondidas = linhasNomeadas.length - visiveis.length;
 
@@ -241,7 +251,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
               <span className="ra-dest-d">{total.leads} leads · {total.agendou} agendaram · {total.reunioes} reuniões</span>
               {totalGasto > 0 && (
                 <span className="ra-dest-d">
-                  {brl(totalGasto)} investidos · {custo(totalGasto, total.leads)} por lead · {custo(totalGasto, total.reunioes)} por reunião · <b>{custo(totalGasto, total.vendas)} por venda</b>
+                  {brl(totalGasto)} investidos · {totalLeadsMeta} leads no Meta ({custo(totalGasto, totalLeadsMeta)} cada) · {custo(totalGasto, total.reunioes)} por reunião · <b>{custo(totalGasto, total.vendas)} por venda</b>
                 </span>
               )}
               {!invest && !investErro && <span className="ra-dest-d">Buscando investimento no Meta…</span>}
@@ -273,7 +283,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
                       <th className="n">Leads</th><th className="n">Agendaram</th><th className="n">Reuniões</th><th className="n">Vendas</th>
                       <th className="n">Reunião → venda</th><th className="n">Lead → reunião</th>
                       {gastos.ativo && <>
-                        <th className="n">Investido</th><th className="n">Por lead</th><th className="n">Por agendamento</th><th className="n">Por reunião</th><th className="n">Por venda</th>
+                        <th className="n">Investido</th><th className="n" title="Formulários enviados que o Meta contou">Leads no Meta</th><th className="n" title="Investido ÷ leads que o Meta contou">Por lead (Meta)</th><th className="n" title="Investido ÷ leads que viraram conversa no mês">Por lead (conversa)</th><th className="n">Por agendamento</th><th className="n">Por reunião</th><th className="n">Por venda</th>
                       </>}
                     </tr>
                   </thead>
@@ -281,7 +291,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
                     {visiveis.map(l => {
                       const rv = pct(l.vendas, l.reunioes), lr = pct(l.reunioes, l.leads);
                       const abertaAqui = aberta === l.nome;
-                      const colunas = 7 + (gastos.ativo ? 5 : 0);
+                      const colunas = 7 + (gastos.ativo ? 7 : 0);
                       return (
                         <Fragment key={l.nome}>
                           <tr className={`ra-linha ${l === melhorVenda ? "ra-top" : ""} ${abertaAqui ? "ra-aberta" : ""}`}
@@ -300,6 +310,8 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
                             <td className="n">{lr === null ? "—" : `${lr}%`}</td>
                             {gastos.ativo && <>
                               <td className="n">{l.gasto == null ? "—" : brl(l.gasto)}</td>
+                              <td className="n">{l.leadsMeta == null ? "—" : l.leadsMeta}</td>
+                              <td className="n">{custo(l.gasto, l.leadsMeta || 0)}</td>
                               <td className="n">{custo(l.gasto, l.leads)}</td>
                               <td className="n">{custo(l.gasto, l.agendou)}</td>
                               <td className="n">{custo(l.gasto, l.reunioes)}</td>
@@ -333,7 +345,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
               </div>
             )}
             {escondidas > 0 && <p className="ra-nota">{escondidas} {escondidas === 1 ? "item" : "itens"} com menos de {minLeads} leads e sem reunião ou venda no mês não {escondidas === 1 ? "aparece" : "aparecem"}.</p>}
-            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido é o valor gasto no Meta no mês; custos dividem esse valor pelo número de leads, agendamentos, reuniões e vendas da linha. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
+            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido e Leads no Meta vêm do Meta (formulários enviados no mês). A coluna Leads conta só quem virou conversa nova no mês: quem já era contato, enviou o formulário duas vezes ou não chamou no WhatsApp fica de fora. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
           </section>
         </>
       )}
