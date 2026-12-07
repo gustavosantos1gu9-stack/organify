@@ -11,7 +11,7 @@ const supabase = createClient(
   { global: { fetch: (url, opts) => fetch(url, { ...opts, cache: "no-store" }) } }
 );
 
-type Item = { id: string; nome: string; gasto: number };
+type Item = { id: string; nome: string; gasto: number; leadsMeta?: number; conversas?: number; cliques?: number; acoes?: Record<string, number> };
 
 async function usuario(req: NextRequest) {
   const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -23,7 +23,7 @@ async function usuario(req: NextRequest) {
 const erros: string[] = [];
 
 async function nivel(conta: string, token: string, level: "campaign" | "adset" | "ad", since: string, until: string): Promise<Item[] | null> {
-  const campos = level === "campaign" ? "campaign_id,campaign_name,spend" : level === "adset" ? "adset_id,adset_name,spend" : "ad_id,ad_name,spend";
+  const campos = (level === "campaign" ? "campaign_id,campaign_name" : level === "adset" ? "adset_id,adset_name" : "ad_id,ad_name") + ",spend,actions,clicks,impressions";
   const params = new URLSearchParams({
     level, fields: campos, limit: "500",
     time_range: JSON.stringify({ since, until }),
@@ -36,7 +36,12 @@ async function nivel(conta: string, token: string, level: "campaign" | "adset" |
     if (j?.error) { erros.push(`${j.error.code || ""} ${j.error.message || ""}`.trim()); return null; }
     for (const d of j?.data || []) {
       const id = d[`${level}_id`], nome = d[`${level}_name`];
-      itens.push({ id: String(id), nome: String(nome || ""), gasto: Number(d.spend || 0) });
+      // Resultados que o Meta conta (leads do pixel/formulário e conversas iniciadas)
+      const acoes: Record<string, number> = {};
+      for (const a of d.actions || []) acoes[a.action_type] = Number(a.value || 0);
+      const leadsMeta = acoes["lead"] ?? acoes["offsite_conversion.fb_pixel_lead"] ?? acoes["onsite_conversion.lead_grouped"] ?? 0;
+      const conversas = acoes["onsite_conversion.messaging_conversation_started_7d"] ?? 0;
+      itens.push({ id: String(id), nome: String(nome || ""), gasto: Number(d.spend || 0), leadsMeta, conversas, cliques: Number(d.clicks || 0), acoes } as Item);
     }
     url = j?.paging?.next || null;
   }
