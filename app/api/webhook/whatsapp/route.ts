@@ -336,7 +336,10 @@ export async function POST(req: NextRequest) {
           // ── COMANDOS MASTER: aprovar cadastro / enviar contrato (fluxo conversacional) ──
           // Ignorar mensagens enviadas pelo próprio bot (respostas automáticas) para evitar loop
           const ehRespostaBot = /^[❌✅⏳📅💰📋🔍👤📄🎉⚠️🔗]/.test(conteudo || "");
-          if (conteudo && !ag.parent_id && !ehRespostaBot) {
+          // Comandos só valem no chat com o próprio número (self-chat). Mensagens enviadas em
+          // grupos (ex.: grupo da equipe) ou para leads nunca disparam o fluxo de cadastro/contrato.
+          const ehSelfChat = !isGroup && !!ag.whatsapp_numero && remoteJid.split("@")[0] === String(ag.whatsapp_numero);
+          if (conteudo && !ag.parent_id && !ehRespostaBot && ehSelfChat) {
             const cmdLower = conteudo.toLowerCase().trim();
             let evoUrl = ag.evolution_url || "";
             let evoKey = ag.evolution_key || "";
