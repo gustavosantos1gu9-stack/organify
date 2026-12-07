@@ -16,8 +16,8 @@ export function nomesAnuncio(c: any) {
   let ct = norm(c.utm_content);
   // Anúncios antigos: "[ABERTO] [25-41] [IG] [FD]_AD4 CARROSSEL ELIANE" (público_anúncio no mesmo campo)
   let adJunto = "";
-  const corte = ct.lastIndexOf("]_");
-  if (corte > 0) { adJunto = ct.slice(corte + 2).trim(); ct = ct.slice(0, corte + 1).trim(); }
+  const junto = ct.match(/^(\[.*\](?:\s*[—-]\s*c[óo]pia)*)_(.+)$/i);
+  if (junto) { adJunto = junto[2].trim(); ct = junto[1].trim(); }
   const cand = [t, ct].filter(x => x && limpar(x) !== ad);
   const publico = cand.find(ehPublico) || (t && t !== ct && !ehPublico(t) && ad ? "" : t) || "";
   const anuncio = ad || limpar(adJunto)
