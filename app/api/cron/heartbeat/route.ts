@@ -75,9 +75,9 @@ async function enviarEmail(texto: string): Promise<{ canal: string }> {
 }
 
 // Criar alerta (evitar spam: um alerta aberto por tipo por instância)
-// Só estes tipos avisam no grupo: 24h sem mensagem e atraso muito longo.
-// Os demais (desconexão, atraso leve) ficam só registrados na tela Status do WhatsApp.
-const TIPOS_QUE_AVISAM = new Set(["silence", "delay_critico"]);
+// Só avisa no grupo quando o WhatsApp passa 24h sem nenhuma mensagem.
+// Os demais (desconexão, atraso) ficam só registrados na tela Status do WhatsApp.
+const TIPOS_QUE_AVISAM = new Set(["silence"]);
 
 async function abrirAlerta(
   agenciaId: string, instancia: string, nome: string,
@@ -256,9 +256,7 @@ export async function GET(req: NextRequest) {
         const horas = maxDelayMin! >= 120 ? `${Math.round(maxDelayMin! / 60)}h` : `${Math.round(maxDelayMin!)} min`;
         const motivo = `🔴 CRÍTICO: mensagens chegando com ${horas} de atraso e a fila tende a crescer. ` +
           `Reconecte este WhatsApp com QR Code novo (Integrações → Desconectar → conectar de novo).`;
-        const antes = await supabase.from("instancia_alertas").select("id").eq("instancia", inst).eq("tipo", "delay_critico").eq("resolvido", false).limit(1);
-        await abrirAlerta(ag.id, inst, ag.nome, "delay_critico", motivo, evoUrl, evoKey);
-        if (!antes.data?.length) await enviarEmail(`⚠️ WhatsApp com problema: ${ag.nome} (${inst}) — ${motivo}`);
+        await abrirAlerta(ag.id, inst, ag.nome, "delay_critico", motivo, evoUrl, evoKey); // só registra no painel
       } else if (avgDelayMin !== null && avgDelayMin <= 5 && (maxDelayMin ?? 0) <= 15) {
         await resolverAlerta(ag.id, inst, ag.nome, "delay_critico", evoUrl, evoKey);
       }
