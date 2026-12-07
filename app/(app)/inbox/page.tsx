@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { limpar, ehId, nomesAnuncio } from "@/lib/anuncios";
+import { limpar, norm, ehId, nomesAnuncio } from "@/lib/anuncios";
 import { Search, RefreshCw, Eye, Send, X, Filter, MessageCircle, ChevronDown, UserPlus, Upload, Zap, AlertTriangle } from "lucide-react";
 import { supabase, getAgenciaId } from "@/lib/hooks";
 
@@ -836,7 +836,7 @@ function FiltrosAvancados({ conversas, filtros, onChange, onClose, etapas, anunc
   const [extra, setExtra] = useState<{ camps: string[]; conj: string[]; anun: string[] }>({ camps: [], conj: [], anun: [] });
   const semId = (a: string[]) => a.filter(v => !ehId(v)).map(limpar);
   const campanhas = useMemo(() => uniq([...semId(extra.camps), ...convCampanhas]), [extra, convCampanhas.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const conjuntos = useMemo(() => uniq([...semId(extra.conj), ...convConjuntos]), [extra, convConjuntos.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const conjuntos = useMemo(() => uniq([...extra.conj.filter(v => !ehId(v)).map(norm), ...convConjuntos]), [extra, convConjuntos.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   const anuncios = useMemo(() => uniq([...semId(extra.anun), ...convAnuncios]), [extra, convAnuncios.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -1285,8 +1285,8 @@ export default function InboxPage() {
 
   const anuncioDe = useCallback((c: Conversa) => {
     const n = nomesAnuncio(c);
-    const rotulo = (v: string) => (v && ehId(v) && nomesIds[v] ? limpar(nomesIds[v]) : v);
-    return { campanha: rotulo(n.campanha), publico: rotulo(n.publico), anuncio: rotulo(n.anuncio) };
+    const rotulo = (v: string, f: (s: string) => string = limpar) => (v && ehId(v) && nomesIds[v] ? f(nomesIds[v]) : v);
+    return { campanha: rotulo(n.campanha), publico: rotulo(n.publico, norm), anuncio: rotulo(n.anuncio) };
   }, [nomesIds]);
 
   const filtradas = conversas.filter(c => {

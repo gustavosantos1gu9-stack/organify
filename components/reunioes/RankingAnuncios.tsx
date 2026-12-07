@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { supabase, getAgenciaId } from "@/lib/hooks";
-import { limpar, ehId, nomesAnuncio } from "@/lib/anuncios";
+import { limpar, norm, ehId, nomesAnuncio } from "@/lib/anuncios";
 
 /**
  * Ranking por origem (formulário), campanha, público (conjunto) e criativo (anúncio).
@@ -158,7 +158,9 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
     return () => { vivo = false; };
   }, [linhas]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mostrar = (n: string) => (ehId(n) ? (nomesMeta[n] ? limpar(nomesMeta[n]) : `ID ${n}`) : n);
+  // Públicos copiados ficam separados (cada cópia é um conjunto com gasto e leads próprios); campanhas e criativos juntam as cópias
+  const fmtNome = agrupar === "conjunto" ? norm : limpar;
+  const mostrar = (n: string) => (ehId(n) ? (nomesMeta[n] ? fmtNome(nomesMeta[n]) : `ID ${n}`) : n);
 
   // Gasto do Meta no nível que está sendo visto, por ID e por nome (cópias somam juntas)
   const gastos = useMemo(() => {
@@ -167,10 +169,10 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
     const leadsMetaNome = new Map<string, number>();
     for (const g of lista) {
       porId.set(g.id, (porId.get(g.id) || 0) + g.gasto);
-      const k = limpar(g.nome).toUpperCase();
+      const k = (agrupar === "conjunto" ? norm : limpar)(g.nome).toUpperCase();
       porNome.set(k, (porNome.get(k) || 0) + g.gasto);
       leadsMetaNome.set(k, (leadsMetaNome.get(k) || 0) + (g.leadsMeta || 0));
-      if (!nomeDe.has(k)) nomeDe.set(k, limpar(g.nome));
+      if (!nomeDe.has(k)) nomeDe.set(k, (agrupar === "conjunto" ? norm : limpar)(g.nome));
     }
     return { porId, porNome, nomeDe, leadsMetaNome, ativo: !!invest && agrupar !== "origem" };
   }, [invest, agrupar]);
@@ -350,7 +352,7 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
               </div>
             )}
             {escondidas > 0 && <p className="ra-nota">{escondidas} {escondidas === 1 ? "item" : "itens"} com menos de {minLeads} leads e sem reunião ou venda no mês não {escondidas === 1 ? "aparece" : "aparecem"}.</p>}
-            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. Cópias ("— Cópia") contam juntas. Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido e Leads no Meta vêm do Meta (formulários enviados no mês). A coluna Leads conta quem virou conversa no mês, inclusive contatos antigos que voltaram pelo formulário (o rastreio deles passa a ser o último); quem enviou o formulário duas vezes ou não chamou no WhatsApp fica de fora. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
+            <p className="ra-nota">Reuniões e vendas contam no mês em que aconteceram, mesmo que o lead tenha entrado antes; por isso a coluna Leads (só os que entraram no mês) pode ser menor que as reuniões. {agrupar === "conjunto" ? "Públicos copiados (\"— Cópia\") aparecem separados, porque cada cópia é um conjunto com gasto próprio." : "Cópias (\"— Cópia\") contam juntas."} Itens que chegaram só com o ID têm o nome buscado no Meta.{gastos.ativo ? " Investido e Leads no Meta vêm do Meta (formulários enviados no mês). A coluna Leads conta quem virou conversa no mês, inclusive contatos antigos que voltaram pelo formulário (o rastreio deles passa a ser o último); quem enviou o formulário duas vezes ou não chamou no WhatsApp fica de fora. Clique numa linha para ver os leads." : " Clique numa linha para ver os leads."}</p>
           </section>
         </>
       )}
