@@ -430,7 +430,7 @@ export default function ConexoesPage() {
         const createRes = await fetch(`${evoUrl}/instance/create`, {
           method: "POST",
           headers: { "Content-Type": "application/json", apikey: evoKey },
-          body: JSON.stringify({ instanceName: nomeInst, token: nomeInst, qrcode: true, integration: "WHATSAPP-BAILEYS" }),
+          body: JSON.stringify({ instanceName: nomeInst, token: nomeInst, qrcode: true, integration: "WHATSAPP-BAILEYS", syncFullHistory: false }),
         });
         const createData = await createRes.json();
         qr = createData.qrcode?.base64 || createData.base64 || null;

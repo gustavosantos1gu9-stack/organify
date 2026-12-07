@@ -129,6 +129,29 @@ export async function GET(req: NextRequest) {
       resolvido_at: new Date().toISOString(),
     });
     console.log(`[vigia] ${inst}: ${ok ? "reiniciado" : "falha ao reiniciar"} (silêncio ${Math.round(silencioMin)} min, atraso=${teveAtraso})`);
+
+    // Reiniciar não resolve sessão "zumbi" (conectada, mas sem receber). Se já reiniciou
+    // várias vezes na última hora e meia e continua mudo, abre um alerta pedindo novo QR.
+    const noventaMin = new Date(agora - 90 * 60000).toISOString();
+    const { count: reinicios } = await supabase.from("instancia_alertas")
+      .select("id", { count: "exact", head: true })
+      .eq("instancia", inst).eq("tipo", "vigia_reinicio").gt("created_at", noventaMin);
+    if ((reinicios || 0) >= 3) {
+      const { data: aberto } = await supabase.from("instancia_alertas")
+        .select("id").eq("instancia", inst).eq("tipo", "sessao_zumbi").eq("resolvido", false).limit(1);
+      if (!aberto?.length) {
+        await supabase.from("instancia_alertas").insert({
+          agencia_id: ag.id,
+          instancia: inst,
+          tipo: "sessao_zumbi",
+          mensagem: `${ag.nome} (${inst}) aparece conectada mas não recebe mensagens há ${Math.round(silencioMin)} min, mesmo após ${reinicios} reinícios. Precisa desconectar e ler um novo QR.`,
+          email_enviado: false,
+          canal: "painel",
+          resolvido: false,
+        });
+        resultados[inst].alerta_zumbi = true;
+      }
+    }
   }
 
   return NextResponse.json({ ok: true, hora, resultados });

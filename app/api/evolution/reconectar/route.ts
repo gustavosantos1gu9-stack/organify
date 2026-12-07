@@ -249,6 +249,7 @@ export async function POST(req: NextRequest) {
             token: instNome,
             qrcode: qrcodeFlag,
             integration: "WHATSAPP-BAILEYS",
+            syncFullHistory: false,
           }),
         });
         createData = await createRes2.json() as Record<string, unknown>;
@@ -300,7 +301,8 @@ export async function POST(req: NextRequest) {
         await fetchEvo(`${evoUrl}/settings/set/${instNome}`, {
           method: "POST",
           headers: { apikey: evoKey, "Content-Type": "application/json" },
-          body: JSON.stringify(settingsConfig),
+          // Mantém as settings antigas, mas nunca reaplica histórico completo
+          body: JSON.stringify({ ...settingsConfig, syncFullHistory: false }),
         });
         console.log("[reconectar] settings reaplicadas");
       } catch (e) {
