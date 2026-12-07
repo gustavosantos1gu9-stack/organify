@@ -1189,8 +1189,10 @@ export async function POST(req: NextRequest) {
         let formCandidato: any = null; // form rastreamento guardado como candidato secundário
 
         // Tentar match exato primeiro
+        // Mais recente primeiro: quem enviou o formulário duas vezes tem mais de um registro
+        // (com .single() a busca falhava e a conversa ficava sem rastreio)
         const { data: t1 } = await supabase.from("rastreamentos_pendentes")
-          .select("*").eq("wa_numero", numero).single();
+          .select("*").eq("wa_numero", numero).order("created_at", { ascending: false }).limit(1).maybeSingle();
         if (t1) {
           if (t1.leadgen_id) formCandidato = t1; // form lead — não setar ainda, verificar conflito
           else tracking = t1;
@@ -1217,7 +1219,7 @@ export async function POST(req: NextRequest) {
           for (const v of variantes) {
             if (v === numero) continue;
             const { data: tv } = await supabase.from("rastreamentos_pendentes")
-              .select("*").eq("wa_numero", v).single();
+              .select("*").eq("wa_numero", v).order("created_at", { ascending: false }).limit(1).maybeSingle();
             if (tv) {
               if (tv.leadgen_id) { formCandidato = tv; break; }
               else { tracking = tv; break; }
