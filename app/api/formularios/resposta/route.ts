@@ -50,6 +50,13 @@ export async function POST(req: NextRequest) {
       utmRastreioErro   = ids.rastreio_erro;
     }
 
+    // 0b. Estudo de caso: o link do anúncio não manda o público (parâmetro com erro "{{a   dset.name}}")
+    // e manda o nome do anúncio. Público definido pela equipe: [VISITOU90D] [IPHONE] novo — Cópia.
+    if (/^estudo de caso$/i.test((form_nome || "").trim()) && utm_content && (!utmTermFinal || /\{\{/.test(utmTermFinal) || !String(utmTermFinal).startsWith("["))) {
+      utmTermFinal = utm_content;                                  // anúncio
+      utmContentFinal = "[VISITOU90D] [IPHONE] novo — Cópia";      // público
+    }
+
     // 1. Salvar respostas
     const { data: resposta, error: errResp } = await supabase.from("formularios_respostas").insert({
       formulario_id,
