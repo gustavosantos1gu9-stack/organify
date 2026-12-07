@@ -20,6 +20,8 @@ async function usuario(req: NextRequest) {
   return data?.user || null;
 }
 
+const erros: string[] = [];
+
 async function nivel(conta: string, token: string, level: "campaign" | "adset" | "ad", since: string, until: string): Promise<Item[] | null> {
   const campos = level === "campaign" ? "campaign_id,campaign_name,spend" : level === "adset" ? "adset_id,adset_name,spend" : "ad_id,ad_name,spend";
   const params = new URLSearchParams({
@@ -31,7 +33,7 @@ async function nivel(conta: string, token: string, level: "campaign" | "adset" |
   for (let pag = 0; url && pag < 10; pag++) {
     const r: Response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000), cache: "no-store" });
     const j: any = await r.json();
-    if (j?.error) return null;
+    if (j?.error) { erros.push(`${j.error.code || ""} ${j.error.message || ""}`.trim()); return null; }
     for (const d of j?.data || []) {
       const id = d[`${level}_id`], nome = d[`${level}_name`];
       itens.push({ id: String(id), nome: String(nome || ""), gasto: Number(d.spend || 0) });
@@ -60,11 +62,16 @@ export async function POST(req: NextRequest) {
   if (!ag?.meta_ad_account_id) return NextResponse.json({ error: "Conta de anúncios não configurada nesta agência", sem_conta: true }, { status: 200 });
   const conta = ag.meta_ad_account_id.startsWith("act_") ? ag.meta_ad_account_id : `act_${ag.meta_ad_account_id}`;
 
-  const { data: mae } = await supabase.from("agencias").select("meta_business_token, meta_token, meta_token_criacao").is("parent_id", null);
+  const [{ data: mae }, { data: cons }] = await Promise.all([
+    supabase.from("agencias").select("meta_business_token, meta_token, meta_token_criacao").is("parent_id", null),
+    supabase.from("relatorios_conexoes").select("meta_token").not("meta_token", "is", null).order("created_at", { ascending: false }).limit(5),
+  ]);
   const toks = Array.from(new Set([
     ag.meta_business_token, ag.meta_token, ag.meta_token_criacao,
     ...(mae || []).flatMap((a: any) => [a.meta_business_token, a.meta_token, a.meta_token_criacao]),
+    ...(cons || []).map((c: any) => c.meta_token),
   ].filter(Boolean) as string[]));
+  erros.length = 0;
 
   for (const t of toks) {
     const campanhas = await nivel(conta, t, "campaign", since, until);
@@ -76,5 +83,6 @@ export async function POST(req: NextRequest) {
     if (nomes.length) await supabase.from("meta_nomes").upsert(nomes);
     return NextResponse.json({ campanhas, conjuntos: conjuntos || [], anuncios: anuncios || [], total, periodo: { since, until } });
   }
-  return NextResponse.json({ error: "Sem acesso à conta de anúncios com as conexões do Meta salvas" }, { status: 200 });
+  console.error("[investimento] sem acesso", conta, erros);
+  return NextResponse.json({ error: "Sem acesso à conta de anúncios com as conexões do Meta salvas", detalhe: Array.from(new Set(erros)).slice(0, 4) }, { status: 200 });
 }
