@@ -330,6 +330,10 @@ export default function RankingAnuncios({ mesStr, proxMes }: { mesStr: string; p
                                         <span className="ra-lead-nome">{c.contato_nome || "Sem nome"}</span>
                                         <span className={`ra-lead-marca m-${marca.toLowerCase()}`}>{marca}</span>
                                         <span className="ra-lead-info">{[n.origem, n.campanha && agrupar !== "campanha" ? `campanha ${mostrar(n.campanha)}` : "", c.etapa_jornada, new Date(c.created_at).toLocaleDateString("pt-BR")].filter(Boolean).join(" · ")}</span>
+                                        <span className="ra-lead-links">
+                                          <a href={`/inbox?conversa=${c.id}&abrir=rastreio`} target="_blank" rel="noopener" onClick={e => e.stopPropagation()}>Rastreio</a>
+                                          <a href={`/inbox?conversa=${c.id}&abrir=chat`} target="_blank" rel="noopener" onClick={e => e.stopPropagation()}>Conversa</a>
+                                        </span>
                                       </li>
                                     );
                                   })}

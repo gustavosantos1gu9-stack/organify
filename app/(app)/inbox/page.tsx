@@ -1232,6 +1232,26 @@ export default function InboxPage() {
     return()=>{ if(channel) supabase.removeChannel(channel); if (espera) clearTimeout(espera); };
   },[]);
 
+  // Atalho vindo de outras telas: /inbox?conversa=<id>&abrir=rastreio|chat
+  const atalhoFeito = useRef(false);
+  useEffect(() => {
+    if (atalhoFeito.current || typeof window === "undefined") return;
+    const p = new URLSearchParams(window.location.search);
+    const id = p.get("conversa");
+    if (!id) { atalhoFeito.current = true; return; }
+    if (!conversas.length) return; // espera a lista carregar
+    atalhoFeito.current = true;
+    (async () => {
+      let c = conversas.find(x => x.id === id) || null;
+      if (!c) {
+        const { data } = await supabase.from("conversas").select(CONVERSAS_SELECT).eq("id", id).maybeSingle();
+        c = (data as unknown as Conversa) || null;
+      }
+      if (!c) return;
+      if (p.get("abrir") === "chat") setChatDireto(c); else setDetalhes(c);
+    })();
+  }, [conversas]);
+
   // Campanha, público e criativo de cada conversa, com o nome do Meta no lugar do ID
   const [nomesIds, setNomesIds] = useState<Record<string, string>>({});
   useEffect(() => {
