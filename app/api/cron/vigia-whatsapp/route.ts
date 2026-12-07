@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
   const evoKey = master.evolution_key;
 
   const { data: agencias } = await supabase.from("agencias")
-    .select("id, nome, whatsapp_instancia").not("whatsapp_instancia", "is", null);
+    .select("id, nome, whatsapp_instancia, evolution_url").not("whatsapp_instancia", "is", null);
 
   const agora = Date.now();
   const seteDias = new Date(agora - 7 * 86400000).toISOString();
@@ -75,6 +75,8 @@ export async function GET(req: NextRequest) {
   for (const ag of agencias || []) {
     const inst = ag.whatsapp_instancia as string;
     if (INSTANCIAS_IGNORADAS.has(inst) || INSTANCIAS_PAUSADAS.has(inst)) continue;
+    // Quem está no Evolution Go fica sem vigia: o teste é ver se ele se mantém estável sozinho
+    if ((ag.evolution_url || "").includes("/api/evogo")) { resultados[inst] = { vigiado: false, motor: "evolution-go" }; continue; }
 
     // Volume normal: mensagens recebidas em horário comercial nos últimos 7 dias
     const { count: recebidas7d } = await supabase.from("mensagens")

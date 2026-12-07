@@ -155,7 +155,7 @@ export async function GET(req: NextRequest) {
 
   // Buscar todas as instâncias configuradas
   const { data: agencias } = await supabase.from("agencias")
-    .select("id, nome, whatsapp_instancia")
+    .select("id, nome, whatsapp_instancia, evolution_url, evolution_key")
     .not("whatsapp_instancia", "is", null);
 
   // Fechar alertas de instâncias pausadas silenciosamente (sem notificação)
@@ -180,8 +180,9 @@ export async function GET(req: NextRequest) {
     // ── VERIFICAÇÃO 1: ESTADO (connectionState) ──
     let state = "unknown";
     try {
-      const r = await fetch(`${evoUrl}/instance/connectionState/${inst}`, {
-        headers: { apikey: evoKey },
+      // Agência com servidor próprio (ex.: Evolution Go) consulta o dela; as demais, o do master
+      const r = await fetch(`${ag.evolution_url || evoUrl}/instance/connectionState/${inst}`, {
+        headers: { apikey: ag.evolution_url ? ag.evolution_key : evoKey },
       });
       const d = await r.json();
       state = (d?.instance?.state || d?.state || "unknown").toLowerCase();
