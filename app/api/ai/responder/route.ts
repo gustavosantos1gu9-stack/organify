@@ -393,7 +393,12 @@ ${ag.openai_prompt_sistema}`;
     // Fica true só quando a lista real de horários livres entrou no contexto da IA
     let agendaInjetada = false;
 
-    if (ag.agendamento_ativo && ag.google_calendar_ativo && ag.google_calendar_refresh_token) {
+    // podeAgendar: grava na agenda (Google). Só com o link da agenda online, a IA oferece
+    // horários reais (somente leitura) e passa a confirmação para a profissional.
+    const podeAgendar = !!(ag.agendamento_ativo && ag.google_calendar_ativo && ag.google_calendar_refresh_token);
+    const soLinkAgenda = !podeAgendar && !!(ag as any).minhaagenda_slug;
+
+    if (podeAgendar || soLinkAgenda) {
       const diasSemana = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 
       // Carregar tipos de serviço configurados
@@ -459,7 +464,7 @@ REGRAS DE DATA:
           const slugMA = (ag as any).minhaagenda_slug as string | null;
           const datasAtend = dates.filter(d => baseConfig.dias_semana.includes(new Date(`${d}T12:00:00Z`).getUTCDay()));
           let ocupadoGoogle: { start: string; end: string }[] | null = null;
-          if (slugMA && datasAtend.length) {
+          if (slugMA && datasAtend.length && podeAgendar) {
             ocupadoGoogle = await getFreeBusy(ag.google_calendar_refresh_token, `${datasAtend[0]}T00:00:00-03:00`, `${datasAtend[datasAtend.length - 1]}T23:59:59-03:00`).catch(() => []);
           }
           for (const dur of duracoesUnicas) {
@@ -481,7 +486,8 @@ REGRAS DE DATA:
                 await registrarErroMinhaAgenda(supabase, agencia_id, e?.message || "erro").catch(() => {});
               }
             }
-            if (!resultados) resultados = await getAvailableSlotsMultipleDays(ag.google_calendar_refresh_token, dates, config);
+            if (!resultados && podeAgendar) resultados = await getAvailableSlotsMultipleDays(ag.google_calendar_refresh_token, dates, config);
+            if (!resultados) throw new Error("agenda online indisponível");
             const diasComSlots = resultados.filter(r => r.slots.length > 0).map(r => ({ ...r, diaSemana: dateLabels[r.data] }));
             const nomes = servicesComEssaDuracao.map(s => s.nome).join(", ");
             const slotsTexto = diasComSlots.length === 0
@@ -491,6 +497,19 @@ REGRAS DE DATA:
           }
 
           const nomesList = servicosAgenda.map(s => `"${s.nome}" (${s.duracao_minutos}min)`).join(", ");
+          if (soLinkAgenda) {
+            systemPromptFinal += `\n\nHORÁRIOS LIVRES NA AGENDA (consulta feita agora, somente leitura; sobrepõe as regras de horário e a mensagem de confirmação do roteiro):
+Serviços: ${nomesList}.
+${blocoServicos}
+REGRAS:
+- SÓ sugira horários EXATAMENTE como aparecem na lista do serviço certo (avaliação na lista de avaliação, procedimento na lista do procedimento). NUNCA invente horários e nunca ofereça dia que não esteja na lista.
+- Sugira 2 ou 3 opções do próximo dia disponível, respeitando a preferência que a cliente já deu (dia, período, semana que vem).
+- "Semana que vem" ou "próxima semana" é a semana SEGUINTE à atual.
+- Ao citar uma data use dd/mm, com o dia da semana conferido no calendário. Nunca escreva o ano.
+- Você NÃO grava o agendamento. Quando a cliente escolher um horário da lista, peça o nome completo (se ainda não tiver) e então responda: Perfeito, {nome}. Vou reservar {dia da semana} ({dd/mm}) às {horário} pra você e nossa equipe já te confirma por aqui. Termine essa mensagem com [HANDOFF HUMANO: confirmar agendamento].
+- NUNCA use [AGENDAR:...] e nunca diga que o horário está agendado ou confirmado.`;
+            agendaInjetada = true;
+          } else {
           systemPromptFinal += `\n\nAGENDAMENTO AUTOMÁTICO:
 Você pode agendar ${nomeEvento} (${tipoLabel}).
 Os serviços disponíveis são: ${nomesList}.
@@ -514,7 +533,8 @@ REGRAS:
 - CRÍTICO: Se a cliente disser que precisa verificar a agenda dela antes de confirmar (ex: "vou ver meu horário", "preciso verificar", "dai te confirmo"), NÃO peça que ela te fale os horários disponíveis. Em vez disso, apresente AGORA os horários da lista acima e diga que ela pode escolher um e, se precisar remarcar, é só avisar.
 - CRÍTICO — VERIFICAÇÃO DUPLA DE DATA: Antes de gerar [AGENDAR:...], confirme mentalmente: "A data YYYY-MM-DD que vou colocar no comando corresponde exatamente ao dd/mm que mencionei na minha mensagem?" Se não corresponder, corrija o comando antes de enviar. A data no comando deve ser IDÊNTICA à data mencionada na mensagem de confirmação.`;
           agendaInjetada = true;
-        } else {
+          }
+        } else if (podeAgendar) {
           // MODO SIMPLES: duração única para todos
           const config = { ...baseConfig, duracao_minutos: ag.reuniao_duracao_minutos || 60 };
           const resultados = await getAvailableSlotsMultipleDays(ag.google_calendar_refresh_token, dates, config);

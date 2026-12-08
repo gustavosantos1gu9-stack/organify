@@ -60,6 +60,10 @@ export default function SecretariaIAPage() {
   const [reuniaoIntervalo, setReuniaoIntervalo] = useState(0);
   const [linkCopiado, setLinkCopiado] = useState(false);
   const [servicosAgenda, setServicosAgenda] = useState<{ nome: string; duracao_minutos: number }[]>([]);
+  // Link da agenda online (MinhaAgenda) que a IA consulta para oferecer horários livres
+  const [agendaLink, setAgendaLink] = useState("");
+  const [conferindoAgenda, setConferindoAgenda] = useState(false);
+  const [conferencia, setConferencia] = useState<{ erro?: string; linhas?: { servico: string; dias: { data: string; slots: string[] }[]; erro?: string }[] } | null>(null);
 
   // Follow-up
   const [followupAtivo, setFollowupAtivo] = useState(false);
@@ -195,6 +199,7 @@ export default function SecretariaIAPage() {
         const sa = data.servicos_agenda ? JSON.parse(typeof data.servicos_agenda === "string" ? data.servicos_agenda : JSON.stringify(data.servicos_agenda)) : [];
         if (Array.isArray(sa) && sa.length) setServicosAgenda(sa);
       } catch {}
+      setAgendaLink(data.minhaagenda_slug ? `https://online.maapp.com.br/${data.minhaagenda_slug}` : "");
 
       // Detectar retorno do Google OAuth
       if (typeof window !== "undefined") {
@@ -257,6 +262,7 @@ export default function SecretariaIAPage() {
         reuniao_dias_semana: reuniaoDias,
         reuniao_intervalo_minutos: reuniaoIntervalo,
         servicos_agenda: servicosAgenda.length ? JSON.stringify(servicosAgenda.filter(s => s.nome.trim())) : null,
+        minhaagenda_slug: slugDaAgenda(agendaLink),
         ia_mensagens_gatilho: JSON.stringify(mensagensGatilho.filter(m => m.trim())),
         confirmacao_dias: JSON.stringify(confirmacaoDias),
         confirmacao_template_vespera: confirmacaoVespera,
@@ -265,6 +271,36 @@ export default function SecretariaIAPage() {
       alert("Secretária IA salva!");
     } catch { alert("Erro ao salvar"); }
     setSalvando(false);
+  }
+
+  /** Aceita o link completo (https://online.maapp.com.br/nome) ou só o nome. */
+  function slugDaAgenda(link: string): string | null {
+    const t = link.trim();
+    if (!t) return null;
+    try {
+      const u = new URL(/^https?:\/\//.test(t) ? t : `https://online.maapp.com.br/${t}`);
+      return u.pathname.split("/").filter(Boolean)[0] || null;
+    } catch { return null; }
+  }
+
+  async function conferirAgenda() {
+    if (!agId) return;
+    setConferindoAgenda(true);
+    setConferencia(null);
+    try {
+      // Salva o link antes de conferir, para a conferência usar o link que está na tela
+      await supabase.from("agencias").update({ minhaagenda_slug: slugDaAgenda(agendaLink) }).eq("id", agId);
+      const r = await fetch(`/api/minhaagenda/conferir?agencia_id=${agId}`);
+      const j = await r.json();
+      if (!r.ok) { setConferencia({ erro: j.erro || j.error || "Não foi possível ler a agenda" }); return; }
+      const linhas = Object.entries(j.horarios || {}).map(([servico, v]: [string, any]) =>
+        v?.erro ? { servico, dias: [], erro: v.erro } : { servico, dias: (v?.resultados || []) as { data: string; slots: string[] }[] });
+      setConferencia({ linhas });
+    } catch (e: any) {
+      setConferencia({ erro: e?.message || "Não foi possível ler a agenda" });
+    } finally {
+      setConferindoAgenda(false);
+    }
   }
 
   async function salvarFollowup() {
@@ -726,6 +762,44 @@ export default function SecretariaIAPage() {
           <p style={{ fontSize: 12, color: "#4A5B6C", marginBottom: 16 }}>
             A IA consulta sua agenda e agenda reuniões automaticamente quando o lead quiser marcar.
           </p>
+
+          {/* Link da agenda online: a IA lê os horários livres daqui para oferecer à cliente */}
+          <div style={{ background: "#F6F9FC", borderRadius: 8, border: "1px solid #E6EBF0", padding: 14, marginBottom: 12 }}>
+            <label style={labelStyle}>Link da agenda online</label>
+            <p style={{ fontSize: 11, color: "#4A5B6C", margin: "0 0 8px" }}>
+              Link público do MinhaAgenda da profissional. A IA consulta os horários livres aqui antes de oferecer opções para a cliente. Os nomes dos tipos de atendimento abaixo precisam ser iguais aos serviços do link.
+            </p>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input style={{ ...inputStyle, flex: 1 }} placeholder="https://online.maapp.com.br/nome-da-profissional"
+                value={agendaLink} onChange={e => { setAgendaLink(e.target.value); setConferencia(null); }} />
+              <button onClick={conferirAgenda} disabled={!agendaLink.trim() || conferindoAgenda}
+                style={{ fontSize: 12, padding: "6px 14px", borderRadius: 8, border: "1px solid #1C6CA6", background: "rgba(41,171,226,0.1)", color: "#1C6CA6", cursor: agendaLink.trim() && !conferindoAgenda ? "pointer" : "default", whiteSpace: "nowrap", opacity: agendaLink.trim() ? 1 : 0.5 }}>
+                {conferindoAgenda ? "Consultando..." : "Ver horários livres"}
+              </button>
+            </div>
+            {conferencia?.erro && (
+              <p style={{ fontSize: 12, color: "#B42318", margin: "8px 0 0" }}>Não consegui ler a agenda: {conferencia.erro}</p>
+            )}
+            {conferencia?.linhas && (
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                {conferencia.linhas.length === 0 && (
+                  <p style={{ fontSize: 12, color: "#4A5B6C", margin: 0 }}>Cadastre os tipos de atendimento abaixo para ver os horários de cada um.</p>
+                )}
+                {conferencia.linhas.map(l => (
+                  <div key={l.servico}>
+                    <p style={{ fontSize: 12, fontWeight: 600, color: "#0A1826", margin: "0 0 4px" }}>{l.servico}</p>
+                    {l.erro ? (
+                      <p style={{ fontSize: 12, color: "#B42318", margin: 0 }}>{l.erro}</p>
+                    ) : l.dias.map(d => (
+                      <p key={d.data} style={{ fontSize: 12, color: "#4A5B6C", margin: "0 0 2px" }}>
+                        {d.data.split("-").reverse().slice(0, 2).join("/")}: {d.slots.length ? d.slots.join(", ") : "sem horários livres"}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Alerta: Google Calendar desconectado */}
           {!googleCalAtivo && googleCalEmail && agendamentoAtivo && (
