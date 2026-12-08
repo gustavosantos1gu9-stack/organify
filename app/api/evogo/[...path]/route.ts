@@ -81,7 +81,14 @@ async function tratar(req: NextRequest, path: string[]) {
   }
 
   if (rota === "instance/delete") {
-    if (inst.go_instance_id) await goFetch(`/instance/delete/${inst.go_instance_id}`, { method: "DELETE" });
+    let goId = inst.go_instance_id;
+    if (!goId) {
+      const todas = await goFetch("/instance/all");
+      const lista: any[] = Array.isArray(todas.json?.data) ? todas.json.data : [];
+      const achada = lista.find(i => (i?.name || i?.Name) === instancia);
+      goId = achada?.id || achada?.Id || null;
+    }
+    if (goId) await goFetch(`/instance/delete/${goId}`, { method: "DELETE" });
     await supabaseEvogo.from("evogo_instancias").delete().eq("instancia", instancia);
     return json({ status: "SUCCESS" });
   }

@@ -37,11 +37,32 @@ export async function instanciaGo(instancia: string) {
 export async function garantirInstanciaGo(instancia: string) {
   const existente = await instanciaGo(instancia);
   if (existente) return existente;
-  const token = randomUUID();
-  const r = await goFetch("/instance/create", { body: { name: instancia, token } });
+  let token = randomUUID();
+  let r = await goFetch("/instance/create", { body: { name: instancia, token } });
+  let goId: string | null = r.json?.data?.id || null;
+
+  // Já existe no Evolution Go mas não ficou registrada aqui (ex.: falha ao salvar na 1ª vez):
+  // recupera o token da instância existente; se não der, apaga e cria de novo.
+  if (!r.ok && /already exists/i.test(JSON.stringify(r.json || ""))) {
+    const todas = await goFetch("/instance/all");
+    const lista: any[] = Array.isArray(todas.json?.data) ? todas.json.data : Array.isArray(todas.json) ? todas.json : [];
+    const achada = lista.find(i => (i?.name || i?.Name) === instancia);
+    const tokenExistente = achada?.token || achada?.Token;
+    if (tokenExistente) {
+      token = tokenExistente;
+      goId = achada?.id || achada?.Id || achada?.ID || null;
+      r = { ok: true, status: 200, json: null };
+    } else {
+      if (achada?.id || achada?.Id) await goFetch(`/instance/delete/${achada.id || achada.Id}`, { method: "DELETE" });
+      r = await goFetch("/instance/create", { body: { name: instancia, token } });
+      goId = r.json?.data?.id || null;
+    }
+  }
+
   if (!r.ok) throw new Error(`Evolution Go create falhou (${r.status}): ${JSON.stringify(r.json).slice(0, 200)}`);
-  const goId = r.json?.data?.id || null;
-  await supabaseEvogo.from("evogo_instancias").insert({ instancia, go_instance_id: goId, go_token: token });
+  const { error } = await supabaseEvogo.from("evogo_instancias")
+    .upsert({ instancia, go_instance_id: goId, go_token: token }, { onConflict: "instancia" });
+  if (error) throw new Error(`Falha ao registrar instância Evolution Go: ${error.message}`);
   return { instancia, go_instance_id: goId, go_token: token };
 }
 
