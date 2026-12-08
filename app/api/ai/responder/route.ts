@@ -390,6 +390,9 @@ ${ag.openai_prompt_sistema}`;
       systemPromptFinal += `\n\nAVISO — NÃO REPETIR: O link do Instagram JÁ FOI enviado anteriormente nesta conversa. NÃO envie o link do Instagram novamente em nenhuma hipótese.`;
     }
 
+    // Fica true só quando a lista real de horários livres entrou no contexto da IA
+    let agendaInjetada = false;
+
     if (ag.agendamento_ativo && ag.google_calendar_ativo && ag.google_calendar_refresh_token) {
       const diasSemana = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 
@@ -510,6 +513,7 @@ REGRAS:
 - CRÍTICO: "Semana que vem" ou "próxima semana" significa a semana SEGUINTE à atual, não esta semana. Se hoje é terça-feira e o lead diz "semana que vem na sexta", quer a sexta-feira da semana que vem — não a mais próxima desta semana. Ao gerar [AGENDAR:...], use a data correta da semana solicitada.
 - CRÍTICO: Se a cliente disser que precisa verificar a agenda dela antes de confirmar (ex: "vou ver meu horário", "preciso verificar", "dai te confirmo"), NÃO peça que ela te fale os horários disponíveis. Em vez disso, apresente AGORA os horários da lista acima e diga que ela pode escolher um e, se precisar remarcar, é só avisar.
 - CRÍTICO — VERIFICAÇÃO DUPLA DE DATA: Antes de gerar [AGENDAR:...], confirme mentalmente: "A data YYYY-MM-DD que vou colocar no comando corresponde exatamente ao dd/mm que mencionei na minha mensagem?" Se não corresponder, corrija o comando antes de enviar. A data no comando deve ser IDÊNTICA à data mencionada na mensagem de confirmação.`;
+          agendaInjetada = true;
         } else {
           // MODO SIMPLES: duração única para todos
           const config = { ...baseConfig, duracao_minutos: ag.reuniao_duracao_minutos || 60 };
@@ -542,10 +546,21 @@ REGRAS DE SUGESTÃO DE HORÁRIOS:
 - CRÍTICO: "Semana que vem" ou "próxima semana" significa a semana SEGUINTE à atual, não esta semana. Se hoje é terça-feira e o lead diz "semana que vem na sexta", quer a sexta-feira da semana que vem — não a mais próxima desta semana. Ao gerar [AGENDAR:...], use a data correta da semana solicitada.
 - CRÍTICO: Se a cliente disser que precisa verificar a agenda dela antes de confirmar (ex: "vou ver meu horário", "preciso verificar", "dai te confirmo"), NÃO peça que ela te fale os horários disponíveis. Em vez disso, apresente AGORA os horários da lista acima e diga que ela pode escolher um e, se precisar remarcar, é só avisar.
 - CRÍTICO — VERIFICAÇÃO DUPLA DE DATA: Antes de gerar [AGENDAR:...], confirme mentalmente: "A data YYYY-MM-DD que vou colocar no comando corresponde exatamente ao dd/mm que mencionei na minha mensagem?" Se não corresponder, corrija o comando antes de enviar. A data no comando deve ser IDÊNTICA à data mencionada na mensagem de confirmação.`;
+          agendaInjetada = true;
         }
       } catch (e) {
         console.error("[IA] Erro ao buscar slots:", e);
       }
+    }
+
+    // Sem a agenda real no contexto a IA inventava horários ("Quarta-feira (data) às 14h").
+    if (!agendaInjetada) {
+      systemPromptFinal += `\n\nAGENDA — REGRA ABSOLUTA (sobrepõe o roteiro):
+Você NÃO tem acesso à agenda nesta conversa. Por isso:
+- NUNCA ofereça dia com data nem horário específico como se estivesse livre (ex.: "quarta às 14h", "quinta às 10h"). Você não sabe o que está livre.
+- NUNCA escreva marcadores como (data), {DATA}, {HORARIO} ou {DIA_SEMANA}.
+- NUNCA diga que o horário está agendado, reservado ou confirmado.
+- Quando chegar a hora de marcar: informe os dias e faixas de atendimento do roteiro (se houver), pergunte qual dia da semana e período (manhã ou tarde) a cliente prefere e diga que vai verificar na agenda e já confirma o horário com ela.`;
     }
 
     // Injetar funis disponíveis no contexto da IA
@@ -746,6 +761,11 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
       .trim();
     // Remover qualquer tag de comando residual que não deveria ir pro lead
     resposta = limparComandosIA(resposta);
+    // Marcadores do roteiro que nunca podem chegar à cliente: "(data)", "{DATA}", "{HORARIO}"…
+    if (/\((?:data|dd\/mm|hor[aá]rio)\)|\{[A-Z_]{3,}\}/i.test(resposta)) {
+      console.warn(`[IA] Resposta com marcador de roteiro removido: ${resposta.slice(0, 120)}`);
+      resposta = resposta.replace(/\s*\((?:data|dd\/mm|hor[aá]rio)\)/gi, "").replace(/\{[A-Z_]{3,}\}/g, "").replace(/[ \t]{2,}/g, " ").trim();
+    }
     if (!resposta) return NextResponse.json({ ok: false, motivo: "Resposta ficou vazia após limpar comandos" });
 
     // 6b. Detectar comando de agendamento na resposta da IA
