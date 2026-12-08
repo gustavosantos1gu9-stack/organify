@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fetchEvo, extractQr, garantirWebhook } from "@/app/api/evolution/evo-util";
+import { garantirInstanciaGo, estadoGo, conectarGo, qrGo, goFetch } from "@/lib/evogo";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -71,6 +72,12 @@ export async function POST(req: NextRequest) {
     const instNome: string = ag.whatsapp_instancia ||
       sanitizarNome(ag.nome || "") ||
       `wa-${agencia_id.replace(/-/g, "").slice(0, 12)}`;
+
+    // Evolution Go (whatsmeow): fluxo próprio, direto no servidor. Nunca apaga a instância —
+    // só liga e busca o QR (que leva alguns segundos para sair).
+    if (evoUrl.includes("/api/evogo")) {
+      return reconectarGo(agencia_id, instNome, numero);
+    }
 
     // 2. Verificar estado atual
     console.log(`[reconectar] verificando estado da instância: ${instNome}`);
@@ -384,6 +391,56 @@ export async function POST(req: NextRequest) {
     console.error("[reconectar] erro não tratado:", msg);
     if (agenciaTrava) await limparTrava(agenciaTrava).catch(() => {});
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
+  }
+}
+
+async function reconectarGo(agencia_id: string, instNome: string, numero?: string) {
+  const inicio = Date.now();
+  try {
+    const inst = await garantirInstanciaGo(instNome);
+    const token = inst.go_token;
+    const estado = await estadoGo(token);
+    console.log(`[reconectar/go] ${instNome}: estado "${estado}"`);
+
+    if (estado === "open") {
+      await supabase.from("agencias")
+        .update({ whatsapp_conectado: true, reconexao_pendente: false, reconexao_em_andamento: null })
+        .eq("id", agencia_id);
+      return NextResponse.json({ ja_conectado: true, instancia: instNome });
+    }
+
+    // Liga (e registra o webhook) só se ainda não estiver aguardando leitura do QR
+    if (estado === "close") {
+      const c = await conectarGo(token);
+      console.log(`[reconectar/go] connect: ${c.status}`);
+    }
+
+    await supabase.from("agencias")
+      .update({ whatsapp_instancia: instNome, reconexao_em_andamento: null, reconexao_pendente: false })
+      .eq("id", agencia_id);
+
+    if (numero) {
+      const r = await goFetch("/instance/pair", { token, body: { phone: normalizarNumero(String(numero)), subscribe: ["MESSAGE", "CONNECTION"] } });
+      const codigo = r.json?.data?.PairingCode || r.json?.data?.pairingCode;
+      if (codigo) return NextResponse.json({ pairing_code: String(codigo), instancia: instNome, novo: true });
+      console.error(`[reconectar/go] pairing falhou: ${JSON.stringify(r.json).slice(0, 200)}`);
+      return NextResponse.json({ error: "Código de pareamento não disponível. Tente pelo QR Code." }, { status: 500 });
+    }
+
+    // O QR leva alguns segundos para ser gerado; tenta até ~40s
+    while (Date.now() - inicio < 40000) {
+      const qr = await qrGo(token);
+      if (qr.base64) {
+        console.log(`[reconectar/go] QR obtido em ${Math.round((Date.now() - inicio) / 1000)}s`);
+        return NextResponse.json({ qr: qr.base64, instancia: instNome, novo: true });
+      }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    return NextResponse.json({ aguarde: true, mensagem: "Gerando QR Code, aguarde alguns segundos." });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error("[reconectar/go] erro:", msg);
+    return NextResponse.json({ error: "Falha ao gerar QR Code" }, { status: 500 });
   }
 }
 
