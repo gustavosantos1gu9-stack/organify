@@ -71,7 +71,7 @@ export async function conectarGo(token: string) {
   const secret = process.env.WEBHOOK_SECRET ? `?secret=${encodeURIComponent(process.env.WEBHOOK_SECRET)}` : "";
   return goFetch("/instance/connect", {
     token,
-    body: { webhookUrl: `${APP_URL}/api/webhook/evogo${secret}`, subscribe: ["MESSAGE", "CONNECTION"], immediate: true },
+    body: { webhookUrl: `${APP_URL}/api/webhook/evogo${secret}`, subscribe: ["MESSAGE", "CONNECTION", "HISTORY_SYNC"], immediate: true },
   });
 }
 

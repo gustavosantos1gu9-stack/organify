@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseEvogo, normalizarChaves, extrairMidia } from "@/lib/evogo";
+import { importarHistoricoGo } from "@/lib/evogo-historico";
 
 // Recebe os eventos do Evolution Go, converte para o formato do Evolution API
 // (messages.upsert / connection.update) e repassa ao webhook de sempre da plataforma.
 
-export const maxDuration = 60;
+export const maxDuration = 300; // o pacote de histórico pode ter milhares de mensagens
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://www.salxconvert.com.br";
 
@@ -45,6 +46,18 @@ export async function POST(req: NextRequest) {
     const status = await repassar({ event: "connection.update", instance: instancia, data: { instance: instancia, state: "close", statusReason: 401 } });
     return NextResponse.json({ ok: true, repassado: status });
   }
+  // ── Histórico (enviado uma vez quando a cliente lê o QR): últimos 30 dias ──
+  if (evento === "HistorySync") {
+    try {
+      const r = await importarHistoricoGo(instancia, data);
+      console.log(`[evogo] histórico ${instancia}: ${r.conversas} conversas novas, ${r.mensagens} mensagens`);
+      return NextResponse.json({ ok: true, historico: r });
+    } catch (e: any) {
+      console.error(`[evogo] falha ao importar histórico ${instancia}:`, e?.message);
+      return NextResponse.json({ ok: true, erro_historico: true });
+    }
+  }
+
   // Disconnected: o próprio Evolution Go reconecta sozinho; não repassa para não disparar reconexão em dobro.
   if (evento !== "Message") return NextResponse.json({ ok: true, ignorado: evento });
 
