@@ -53,38 +53,64 @@ export async function POST(req: NextRequest) {
     if (action === "listar_contas") {
       const contasMap = new Map<string, any>();
 
-      // Busca paginada de uma URL — retorna todos os itens
+      const esperar = (ms: number) => new Promise(r => setTimeout(r, ms));
+      let falhas = 0;
+
+      // Busca paginada com novas tentativas. Antes um erro passageiro da Meta (limite de
+      // requisições, timeout) descartava a lista inteira daquele business em silêncio, e
+      // contas sumiam de forma aleatória da busca (ex.: mesma conexão trazendo 305 ou 345 contas).
       async function fetchPaginado(urlInicial: string): Promise<any[]> {
         const itens: any[] = [];
         let url: string | null = urlInicial;
         while (url) {
-          const data = await metaFetch(url, accessToken);
+          let data: any = null;
+          for (let tentativa = 0; tentativa < 4 && !data; tentativa++) {
+            try {
+              data = await metaFetch(url, accessToken);
+            } catch (e: any) {
+              if (/Token expirado/.test(e?.message || "")) throw e;
+              if (tentativa === 3) { falhas++; console.warn(`[meta-ads] listar_contas falhou: ${String(e?.message).slice(0, 120)}`); return itens; }
+              await esperar(800 * (tentativa + 1));
+            }
+          }
           itens.push(...(data.data || []));
           url = data.paging?.next || null;
         }
         return itens;
       }
 
-      // 1. Contas diretas + businesses em paralelo
+      // Roda no máximo N buscas ao mesmo tempo, para não estourar o limite de requisições da Meta
+      async function emLotes<T>(tarefas: (() => Promise<T>)[], n: number): Promise<void> {
+        let i = 0;
+        await Promise.all(Array.from({ length: Math.min(n, tarefas.length) }, async () => {
+          while (i < tarefas.length) { const t = tarefas[i++]; await t(); }
+        }));
+      }
+
+      const CAMPOS_CONTA = "id,name,account_status,currency,balance,spend_cap,amount_spent";
+
+      // 1. Contas diretas + businesses
       const [diretas, businesses] = await Promise.all([
-        fetchPaginado(`${META_API}/me/adaccounts?fields=id,name,account_status,currency,balance,spend_cap,amount_spent&limit=500`).catch(() => [] as any[]),
+        fetchPaginado(`${META_API}/me/adaccounts?fields=${CAMPOS_CONTA}&limit=200`).catch(() => [] as any[]),
         fetchPaginado(`${META_API}/me/businesses?fields=id,name&limit=50`).catch(() => [] as any[]),
       ]);
 
       for (const c of diretas) contasMap.set(c.id, c);
 
-      // 2. Para cada business, busca owned + client + partner ad accounts em paralelo
+      // 2. Para cada business, busca owned + client + partner ad accounts (4 por vez)
       if (businesses.length > 0) {
-        await Promise.all(
+        await emLotes(
           businesses.flatMap((biz: any) =>
-            ["owned_ad_accounts", "client_ad_accounts", "partner_ad_accounts"].map((endpoint) =>
-              fetchPaginado(`${META_API}/${biz.id}/${endpoint}?fields=id,name,account_status,currency,balance,spend_cap,amount_spent&limit=200`)
+            ["owned_ad_accounts", "client_ad_accounts", "partner_ad_accounts"].map((endpoint) => () =>
+              fetchPaginado(`${META_API}/${biz.id}/${endpoint}?fields=${CAMPOS_CONTA}&limit=200`)
                 .then(contas => { for (const c of contas) if (!contasMap.has(c.id)) contasMap.set(c.id, c); })
                 .catch(() => {})
             )
-          )
+          ),
+          4,
         );
       }
+      if (falhas) console.warn(`[meta-ads] listar_contas: ${falhas} busca(s) falharam após novas tentativas; ${contasMap.size} contas`);
 
       if (contasMap.size === 0) {
         return NextResponse.json({ error: "Token expirado ou sem permissão. Reconecte em Conexões." }, { status: 401 });
