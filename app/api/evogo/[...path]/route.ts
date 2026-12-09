@@ -47,8 +47,17 @@ async function tratar(req: NextRequest, path: string[]) {
   }
 
   if (rota === "instance/fetchInstances") {
-    const { data } = await supabaseEvogo.from("evogo_instancias").select("instancia");
-    return json((data || []).map(d => ({ name: d.instancia, instance: { instanceName: d.instancia } })));
+    // A tela de Integrações lê o status daqui (connectionStatus). Só lista a instância desta chave.
+    const { data: ags } = await supabaseEvogo.from("agencias").select("whatsapp_instancia").eq("evolution_key", apikey);
+    const nomes = (ags || []).map(a => a.whatsapp_instancia).filter(Boolean) as string[];
+    const { data } = nomes.length
+      ? await supabaseEvogo.from("evogo_instancias").select("instancia, go_token").in("instancia", nomes)
+      : { data: [] as { instancia: string; go_token: string }[] };
+    const lista = await Promise.all((data || []).map(async d => {
+      const state = await estadoGo(d.go_token).catch(() => "close");
+      return { name: d.instancia, connectionStatus: state, instance: { instanceName: d.instancia, state } };
+    }));
+    return json(lista);
   }
 
   const inst = instancia ? await instanciaGo(instancia) : null;

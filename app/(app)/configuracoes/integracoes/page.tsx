@@ -1175,10 +1175,14 @@ function IntegracoesMaster() {
     try {
       // Buscar a instância da agência do banco (sempre confiável)
       const agId = await getAgenciaId();
-      const { data: ag } = await supabase.from("agencias").select("whatsapp_instancia").eq("id", agId!).single();
+      const { data: ag } = await supabase.from("agencias").select("whatsapp_instancia, evolution_url, evolution_key").eq("id", agId!).single();
       const minha = ag?.whatsapp_instancia || minhaInstancia;
 
-      const data = await evoCall("fetchInstances");
+      // Usa o servidor salvo na agência (o estado da tela ainda pode estar com o padrão nesse momento),
+      // senão uma agência no Evolution Go aparecia como desconectada.
+      const data = ag?.evolution_url && ag?.evolution_key
+        ? await fetch(`${ag.evolution_url}/instance/fetchInstances`, { headers: { apikey: ag.evolution_key } }).then(r => r.json()).catch(() => [])
+        : await evoCall("fetchInstances");
       const todas = Array.isArray(data) ? data : [];
 
       // Mostrar APENAS a instância desta agência
