@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
-export const maxDuration = 60;
+export const maxDuration = 120; // listar_contas percorre centenas de contas em vários businesses
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -22,7 +22,9 @@ async function metaFetch(url: string, token: string) {
     if (res.status === 401 || code === 190 || code === 102) {
       throw new Error("Token expirado ou inválido. Gere um novo token no Facebook e atualize em Conexões.");
     }
-    throw new Error(msg);
+    // Marca erros passageiros (limite de requisições, falha temporária) para quem quiser tentar de novo
+    const transitorio = res.status >= 500 || [1, 2, 4, 17, 32, 613, 80004].includes(Number(code)) || !!err?.error?.is_transient;
+    throw Object.assign(new Error(msg), { transitorio });
   }
   return res.json();
 }
@@ -69,6 +71,8 @@ export async function POST(req: NextRequest) {
               data = await metaFetch(url, accessToken);
             } catch (e: any) {
               if (/Token expirado/.test(e?.message || "")) throw e;
+              // Erro definitivo (ex.: endpoint que não existe para esse business): não adianta repetir
+              if (e?.transitorio === false) return itens;
               if (tentativa === 3) { falhas++; console.warn(`[meta-ads] listar_contas falhou: ${String(e?.message).slice(0, 120)}`); return itens; }
               await esperar(800 * (tentativa + 1));
             }
