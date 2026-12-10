@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { createHash } from "crypto";
+import { waitUntil } from "@vercel/functions";
 
 export const maxDuration = 120; // listar_contas percorre centenas de contas em vários businesses
 
@@ -93,33 +95,65 @@ export async function POST(req: NextRequest) {
 
       const CAMPOS_CONTA = "id,name,account_status,currency,balance,spend_cap,amount_spent";
 
-      // 1. Contas diretas + businesses
-      const [diretas, businesses] = await Promise.all([
-        fetchPaginado(`${META_API}/me/adaccounts?fields=${CAMPOS_CONTA}&limit=200`).catch(() => [] as any[]),
-        fetchPaginado(`${META_API}/me/businesses?fields=id,name&limit=50`).catch(() => [] as any[]),
-      ]);
+      // Monta a lista completa de contas. Usa a expansão de campos da Meta para trazer as contas
+      // de vários businesses numa única chamada (antes eram 3 chamadas por business, o que
+      // estourava o limite de requisições do app — erro "#4 Application request limit reached").
+      async function buscarContas(): Promise<any[]> {
+        const [diretas, businesses] = await Promise.all([
+          fetchPaginado(`${META_API}/me/adaccounts?fields=${CAMPOS_CONTA}&limit=200`).catch(() => [] as any[]),
+          fetchPaginado(
+            `${META_API}/me/businesses?limit=10&fields=id,name,` +
+            `owned_ad_accounts.limit(100){${CAMPOS_CONTA}},client_ad_accounts.limit(100){${CAMPOS_CONTA}}`
+          ).catch(() => [] as any[]),
+        ]);
+        for (const c of diretas) contasMap.set(c.id, c);
 
-      for (const c of diretas) contasMap.set(c.id, c);
-
-      // 2. Para cada business, busca owned + client + partner ad accounts (4 por vez)
-      if (businesses.length > 0) {
-        await emLotes(
-          businesses.flatMap((biz: any) =>
-            ["owned_ad_accounts", "client_ad_accounts", "partner_ad_accounts"].map((endpoint) => () =>
-              fetchPaginado(`${META_API}/${biz.id}/${endpoint}?fields=${CAMPOS_CONTA}&limit=200`)
-                .then(contas => { for (const c of contas) if (!contasMap.has(c.id)) contasMap.set(c.id, c); })
-                .catch(() => {})
-            )
-          ),
-          4,
-        );
+        const restantes: (() => Promise<void>)[] = [];
+        for (const biz of businesses) {
+          for (const campo of ["owned_ad_accounts", "client_ad_accounts"]) {
+            const bloco = biz?.[campo];
+            for (const c of bloco?.data || []) if (!contasMap.has(c.id)) contasMap.set(c.id, c);
+            // Business com mais de 100 contas: busca o resto pela paginação
+            const prox = bloco?.paging?.next;
+            if (prox) restantes.push(() => fetchPaginado(prox).then(cs => { for (const c of cs) if (!contasMap.has(c.id)) contasMap.set(c.id, c); }).catch(() => {}));
+          }
+        }
+        await emLotes(restantes, 3);
+        if (falhas) console.warn(`[meta-ads] listar_contas: ${falhas} busca(s) falharam após novas tentativas; ${contasMap.size} contas`);
+        return Array.from(contasMap.values()).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
       }
-      if (falhas) console.warn(`[meta-ads] listar_contas: ${falhas} busca(s) falharam após novas tentativas; ${contasMap.size} contas`);
 
-      if (contasMap.size === 0) {
+      // Cache por token: a lista abre na hora e a Meta é consultada no máximo a cada 6h
+      // (ou quando pedirem para atualizar). Se a Meta falhar, usa a última lista boa.
+      const tokenHash = createHash("sha256").update(accessToken).digest("hex");
+      const { data: cache } = await supabase.from("meta_contas_cache")
+        .select("contas, atualizado_em").eq("token_hash", tokenHash).maybeSingle();
+      const idadeMs = cache ? Date.now() - new Date(cache.atualizado_em).getTime() : Infinity;
+      const forcar = !!body.atualizar;
+
+      async function atualizarCache(): Promise<any[]> {
+        const contas = await buscarContas();
+        // Só grava lista completa: se alguma busca falhou e já existe cache maior, mantém o cache
+        const anterior = Array.isArray(cache?.contas) ? cache!.contas.length : 0;
+        if (contas.length && (falhas === 0 || contas.length >= anterior)) {
+          await supabase.from("meta_contas_cache").upsert({ token_hash: tokenHash, contas, atualizado_em: new Date().toISOString() });
+        }
+        return contas;
+      }
+
+      if (cache && !forcar) {
+        if (idadeMs > 6 * 3600_000) waitUntil(atualizarCache().catch(() => {}));
+        return NextResponse.json(cache.contas);
+      }
+
+      let todas: any[] = [];
+      try { todas = await atualizarCache(); } catch (e: any) {
+        if (!cache) throw e;
+      }
+      if (!todas.length && cache) return NextResponse.json(cache.contas);
+      if (!todas.length) {
         return NextResponse.json({ error: "Token expirado ou sem permissão. Reconecte em Conexões." }, { status: 401 });
       }
-      const todas = Array.from(contasMap.values()).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
       return NextResponse.json(todas);
     }
 

@@ -195,14 +195,14 @@ export default function RelatoriosMetaPage() {
 
   const [erroContas, setErroContas] = useState("");
 
-  async function carregarContas(token: string) {
+  async function carregarContas(token: string, atualizar = false) {
     setLoadingContas(true);
     setErroContas("");
     try {
       const res = await fetch("/api/meta-ads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "listar_contas", token }),
+        body: JSON.stringify({ action: "listar_contas", token, atualizar }),
       });
       const data = await res.json();
       if (Array.isArray(data)) {
@@ -612,8 +612,15 @@ export default function RelatoriosMetaPage() {
                 </div>
               ) : (
                 <div>
-                  <input className="form-input" placeholder="Pesquisar conta..." value={buscaConta} onChange={e => setBuscaConta(e.target.value)}
-                    style={{ marginBottom: "8px" }} />
+                  <div style={{ display: "flex", gap: "6px", marginBottom: "8px", alignItems: "center" }}>
+                    <input className="form-input" placeholder="Pesquisar conta..." value={buscaConta} onChange={e => setBuscaConta(e.target.value)}
+                      style={{ flex: 1 }} />
+                    <button type="button" onClick={() => conexao?.meta_token && carregarContas(conexao.meta_token, true)}
+                      title="Buscar de novo na Meta (contas novas aparecem aqui)"
+                      style={{ fontSize: "11px", color: "#1C6CA6", background: "none", border: "none", cursor: "pointer", whiteSpace: "nowrap" }}>
+                      Atualizar lista
+                    </button>
+                  </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "4px", maxHeight: "180px", overflowY: "auto" }}>
                     {contas.filter(c => c.name.toLowerCase().includes(buscaConta.toLowerCase()) || c.id.includes(buscaConta)).map(c => (
                       <button key={c.id} onClick={() => setAdAccountId(c.id)}
