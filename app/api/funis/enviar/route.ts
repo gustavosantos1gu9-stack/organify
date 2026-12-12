@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { evoFetch } from "@/lib/evo-fetch";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -84,7 +85,7 @@ export async function POST(req: NextRequest) {
 
     // Simular digitação antes de enviar
     try {
-      await fetch(`${evoUrl}/chat/sendPresence/${ag.whatsapp_instancia}`, {
+      await evoFetch(`${evoUrl}/chat/sendPresence/${ag.whatsapp_instancia}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: evoKey },
         body: JSON.stringify({ number: destino, presence: "composing", delay: 1500 }),
@@ -97,7 +98,7 @@ export async function POST(req: NextRequest) {
         await marcarErro(funil_fila_id, "Etapa de texto sem conteúdo");
         return NextResponse.json({ ok: false, motivo: "Sem conteúdo" });
       }
-      evoRes = await fetch(`${evoUrl}/message/sendText/${ag.whatsapp_instancia}`, {
+      evoRes = await evoFetch(`${evoUrl}/message/sendText/${ag.whatsapp_instancia}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: evoKey },
         body: JSON.stringify({ number: destino, text: etapa.texto }),
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
         await marcarErro(funil_fila_id, `Etapa de ${tipo} sem mídia`);
         return NextResponse.json({ ok: false, motivo: "Sem mídia" });
       }
-      evoRes = await fetch(`${evoUrl}/message/sendMedia/${ag.whatsapp_instancia}`, {
+      evoRes = await evoFetch(`${evoUrl}/message/sendMedia/${ag.whatsapp_instancia}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: evoKey },
         body: JSON.stringify({
@@ -124,13 +125,13 @@ export async function POST(req: NextRequest) {
       }
       // Se tem texto, enviar como mensagem separada antes do áudio
       if (etapa.texto) {
-        await fetch(`${evoUrl}/message/sendText/${ag.whatsapp_instancia}`, {
+        await evoFetch(`${evoUrl}/message/sendText/${ag.whatsapp_instancia}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", apikey: evoKey },
           body: JSON.stringify({ number: destino, text: etapa.texto }),
         });
       }
-      evoRes = await fetch(`${evoUrl}/message/sendMedia/${ag.whatsapp_instancia}`, {
+      evoRes = await evoFetch(`${evoUrl}/message/sendMedia/${ag.whatsapp_instancia}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: evoKey },
         body: JSON.stringify({

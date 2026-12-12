@@ -1792,7 +1792,18 @@ export async function POST(req: NextRequest) {
               const gatilhoNorm = normalizar(g);
               if (!gatilhoNorm) return false;
               if (conteudoNorm.includes(gatilhoNorm)) return true;
-              return gatilhoNorm.includes(conteudoNorm) && conteudoNorm.length >= Math.max(12, gatilhoNorm.length * 0.7);
+              if (gatilhoNorm.includes(conteudoNorm) && conteudoNorm.length >= Math.max(12, gatilhoNorm.length * 0.7)) return true;
+              // Frase do anúncio com algo digitado no meio (ex.: "Posso ter mais informações oiiisobre isso?"):
+              // ativa se pelo menos 80% das palavras do gatilho aparecem na ordem e a mensagem
+              // não é muito maior que o gatilho (para não pegar conversa comum)
+              const palavras = gatilhoNorm.split(" ");
+              if (palavras.length < 3 || conteudoNorm.length > gatilhoNorm.length + 25) return false;
+              let pos = 0, achadas = 0;
+              for (const p of palavras) {
+                const i = conteudoNorm.indexOf(p, pos);
+                if (i >= 0) { achadas++; pos = i + p.length; }
+              }
+              return achadas / palavras.length >= 0.8;
             });
             if (bateGatilho) {
               deveResponder = true;
