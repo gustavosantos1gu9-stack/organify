@@ -119,7 +119,7 @@ export default function QualidadePublicos({ agenciaId, desde, ate, versao, compa
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 14 }}>
             {kpi("Contatos reais × Meta", `${t.contatos_reais} de ${t.mensagens_meta || "—"}`, t.entrega !== null ? `${pct(t.entrega)} das mensagens do Meta chegaram` : "Meta sem mensagens no período", <Users size={14} />)}
             {kpi("Custo por contato real", brl(t.custo_contato_real), `No Meta: ${brl(t.custo_mensagem_meta)} por mensagem`, <Target size={14} />)}
-            {kpi("Desenvolveram conversa", pct(t.taxa_qualificacao), `${t.desenvolveram} de ${t.fechados} fechados · ${t.aberto} em aberto`, <CheckCircle size={14} />)}
+            {kpi("Desenvolveram conversa", pct(t.taxa_qualificacao), `${t.desenvolveram} de ${t.fechados} fechados · ${t.aberto} em aberto${t.sem_followup ? ` · ${t.sem_followup} de ${t.nao_desenvolveram} sem follow-up` : ""}`, <CheckCircle size={14} />)}
             {kpi("Custo por conversa desenvolvida", brl(t.custo_conversa_desenvolvida), "investimento ÷ contatos que desenvolveram", <Target size={14} />)}
             {kpi("Tempo de 1ª resposta", tempo(t.tempo_resposta_mediana_min), `mediana · ${pct(t.respondidas_ate_15min)} em até 15 min${t.pct_resposta_ia ? ` · ${pct(t.pct_resposta_ia)} pela IA` : ""}`, <Clock size={14} />)}
           </div>
@@ -131,7 +131,7 @@ export default function QualidadePublicos({ agenciaId, desde, ate, versao, compa
                   <th style={{ ...th, textAlign: "left" }}>Público (conjunto)</th>
                   <th style={th}>Invest.</th><th style={th}>Msgs Meta</th><th style={th}>Contatos reais</th><th style={th}>Chegaram</th>
                   <th style={th}>Custo real</th><th style={th}>Desenvolveram</th><th style={th}>Não desenv.</th><th style={th}>Em aberto</th>
-                  <th style={th}>Follow-up</th><th style={th}>Taxa</th><th style={th}>Status</th><th style={th}>1ª resposta</th>
+                  <th style={th}>Sem follow-up</th><th style={th}>Taxa</th><th style={th}>Status</th><th style={th}>1ª resposta</th>
                 </tr>
               </thead>
               <tbody>
@@ -151,12 +151,11 @@ export default function QualidadePublicos({ agenciaId, desde, ate, versao, compa
                       <td style={td}>{l.desenvolveram}</td>
                       <td style={td}>{l.nao_desenvolveram}</td>
                       <td style={{ ...td, color: "var(--text-secondary)" }}>{l.aberto}{l.sem_resposta ? ` · ${l.sem_resposta} sem resposta` : ""}</td>
-                      <td style={td} title="Entre quem parou de responder: com follow-up nosso · sem nenhum follow-up">
-                        {(l.com_followup || 0) + (l.sem_followup || 0) === 0 ? "—" : (
-                          <>
-                            <span>{l.com_followup || 0} feito</span>
-                            {(l.sem_followup || 0) > 0 && <span style={{ color: "#B42318", fontWeight: 600 }}> · {l.sem_followup} sem</span>}
-                          </>
+                      <td style={td} title="Dos que não desenvolveram, quantos não receberam nenhum follow-up">
+                        {l.nao_desenvolveram === 0 ? "—" : (
+                          <span style={(l.sem_followup || 0) > 0 ? { color: "#B42318", fontWeight: 600 } : undefined}>
+                            {l.sem_followup || 0} de {l.nao_desenvolveram}
+                          </span>
                         )}
                       </td>
                       <td style={{ ...td, fontWeight: 700 }}>{pct(l.taxa_qualificacao)}</td>
@@ -172,7 +171,7 @@ export default function QualidadePublicos({ agenciaId, desde, ate, versao, compa
             </table>
             <div style={{ padding: "10px 14px", fontSize: 11, color: "var(--text-secondary)", lineHeight: 1.6 }}>
               <b>Desenvolveu</b>: respondeu depois da nossa 1ª resposta. <b>Não desenvolveu</b>: passou 24h da nossa última mensagem sem resposta da cliente (cada follow-up reinicia as 24h; se ela responder depois, vira “desenvolveu”).{" "}
-              <b>Follow-up</b>: entre quem parou de responder, quantas receberam follow-up e quantas ficaram sem nenhum.{" "}
+              <b>Sem follow-up</b>: dos que não desenvolveram, quantos não receberam nenhum follow-up (falha de atendimento).{" "}
               <b>Qualificado</b>: 50% ou mais desenvolvem, avaliado a partir de 10 contatos fechados. Público = conjunto de anúncios pelo ID do Meta;
               conversas antigas só entram num conjunto se o nome for exatamente igual — senão ficam em “Não identificado”.
               {!dados!.meta_ok && " Meta Ads não respondeu agora: investimento e mensagens do Meta podem aparecer zerados."}

@@ -29,7 +29,7 @@ type Linha = {
   investimento: number; mensagens_meta: number;
   contatos_reais: number; desenvolveram: number; nao_desenvolveram: number; aberto: number; sem_resposta: number;
   tempos: number[]; por_ia: number; respondidas: number;
-  /** leads que pararam de responder (em aberto ou não desenvolveu): com e sem follow-up nosso */
+  /** entre os que NÃO desenvolveram: com e sem follow-up nosso */
   com_followup: number; sem_followup: number;
 };
 
@@ -148,7 +148,7 @@ async function calcular(agencia_id: string | null, date_from: string | null, dat
       else if (r.classe === "nao_desenvolveu") l.nao_desenvolveram++;
       else if (r.classe === "sem_resposta") l.sem_resposta++;
       else l.aberto++;
-      if (r.classe === "nao_desenvolveu" || r.classe === "aberto") {
+      if (r.classe === "nao_desenvolveu") {
         if (r.followups > 0) l.com_followup++;
         else if (r.primeiraResposta) l.sem_followup++;
       }
