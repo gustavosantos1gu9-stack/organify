@@ -9,6 +9,9 @@ const supabase = createClient(
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://www.salxconvert.com.br";
 
+// Envia as etapas imediatas no mesmo processo (digitação + mídia por etapa): precisa de folga.
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const { agencia_id, funil_id, conversa_id, contato_numero, contato_jid, disparado_por, pos_texto } = await req.json();
