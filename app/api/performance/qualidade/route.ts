@@ -29,6 +29,8 @@ type Linha = {
   investimento: number; mensagens_meta: number;
   contatos_reais: number; desenvolveram: number; nao_desenvolveram: number; aberto: number; sem_resposta: number;
   tempos: number[]; por_ia: number; respondidas: number;
+  /** leads que pararam de responder (em aberto ou não desenvolveu): com e sem follow-up nosso */
+  com_followup: number; sem_followup: number;
 };
 
 // GET ?agencia_id=&date_from=&date_to= (mesmo cálculo; usado para conferência)
@@ -129,7 +131,7 @@ async function calcular(agencia_id: string | null, date_from: string | null, dat
       if (!linhas.has(key)) linhas.set(key, {
         conjunto_id: null, conjunto: "", campanha: "", investimento: 0, mensagens_meta: 0,
         contatos_reais: 0, desenvolveram: 0, nao_desenvolveram: 0, aberto: 0, sem_resposta: 0,
-        tempos: [], por_ia: 0, respondidas: 0, ...base,
+        tempos: [], por_ia: 0, respondidas: 0, com_followup: 0, sem_followup: 0, ...base,
       });
       return linhas.get(key)!;
     };
@@ -146,6 +148,10 @@ async function calcular(agencia_id: string | null, date_from: string | null, dat
       else if (r.classe === "nao_desenvolveu") l.nao_desenvolveram++;
       else if (r.classe === "sem_resposta") l.sem_resposta++;
       else l.aberto++;
+      if (r.classe === "nao_desenvolveu" || r.classe === "aberto") {
+        if (r.followups > 0) l.com_followup++;
+        else if (r.primeiraResposta) l.sem_followup++;
+      }
       // Tempo de resposta: fora o histórico importado (a conversa entrou no sistema bem depois da 1ª mensagem)
       const importada = new Date(c.created_at).getTime() - new Date(c.primeira_mensagem_at).getTime() > 60 * 60000;
       if (!importada && r.inicio && r.primeiraResposta) {
@@ -167,6 +173,7 @@ async function calcular(agencia_id: string | null, date_from: string | null, dat
         custo_mensagem_meta: l.mensagens_meta ? l.investimento / l.mensagens_meta : null,
         custo_contato_real: l.contatos_reais ? l.investimento / l.contatos_reais : null,
         desenvolveram: l.desenvolveram, nao_desenvolveram: l.nao_desenvolveram, aberto: l.aberto, sem_resposta: l.sem_resposta,
+        com_followup: l.com_followup, sem_followup: l.sem_followup,
         taxa_qualificacao: taxa,
         custo_conversa_desenvolvida: l.desenvolveram ? l.investimento / l.desenvolveram : null,
         status: fechados < LOTE_MINIMO ? "aguardando" : (taxa! >= TAXA_QUALIFICADO ? "qualificado" : "desqualificado"),
@@ -184,7 +191,8 @@ async function calcular(agencia_id: string | null, date_from: string | null, dat
       contatos_reais: t.contatos_reais + l.contatos_reais, desenvolveram: t.desenvolveram + l.desenvolveram,
       nao_desenvolveram: t.nao_desenvolveram + l.nao_desenvolveram, aberto: t.aberto + l.aberto, sem_resposta: t.sem_resposta + l.sem_resposta,
       tempos: [...t.tempos, ...l.tempos], por_ia: t.por_ia + l.por_ia, respondidas: t.respondidas + l.respondidas,
-    }), { conjunto_id: null, conjunto: "Total", campanha: "", investimento: 0, mensagens_meta: 0, contatos_reais: 0, desenvolveram: 0, nao_desenvolveram: 0, aberto: 0, sem_resposta: 0, tempos: [], por_ia: 0, respondidas: 0 });
+      com_followup: t.com_followup + l.com_followup, sem_followup: t.sem_followup + l.sem_followup,
+    }), { conjunto_id: null, conjunto: "Total", campanha: "", investimento: 0, mensagens_meta: 0, contatos_reais: 0, desenvolveram: 0, nao_desenvolveram: 0, aberto: 0, sem_resposta: 0, tempos: [], por_ia: 0, respondidas: 0, com_followup: 0, sem_followup: 0 });
 
     return NextResponse.json({
       meta_ok: metaOk,

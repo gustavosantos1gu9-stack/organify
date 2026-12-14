@@ -5,9 +5,9 @@
 //
 // CLASSIFICAÇÃO DE CADA CONTATO que chegou pelo anúncio:
 //   - "desenvolveu": a pessoa mandou mensagem DEPOIS da nossa primeira resposta.
-//   - "nao_desenvolveu": não respondeu depois da nossa primeira resposta, já recebeu 2 follow-ups
-//      e passaram 24h do 2º follow-up.
-//   - "aberto": ainda dentro desse prazo (fica fora da conta da taxa).
+//   - "nao_desenvolveu": não respondeu depois da nossa primeira resposta e passaram 24h do nosso
+//      último toque (cada follow-up reinicia as 24h). Se responder depois, volta a "desenvolveu".
+//   - "aberto": ainda dentro das 24h (fica fora da conta da taxa).
 //   - "sem_resposta": nunca respondemos a pessoa (problema de atendimento, fica fora da taxa).
 //   "Toque" = um bloco de mensagens nossas; mensagens com menos de 60 min entre si são o mesmo toque
 //   (a IA costuma mandar 2 ou 3 balões seguidos). Toque 1 = resposta; toques 2 e 3 = follow-ups.
@@ -98,8 +98,9 @@ export function classificar(msgs: Msg[], inicioEntrada: string | null, agora = n
   if (respondeuDepois) return { classe: "desenvolveu", inicio, primeiraResposta: tResp, respondidaPorIA: porIA, followups, semFollowup };
   const nossas = daEntrada.filter(m => m.de_mim && new Date(m.created_at) >= tResp).map(m => new Date(m.created_at));
   const tq = toques(nossas);
-  // toque 1 = resposta; precisa de mais 2 (follow-ups) e 24h depois do último
-  const fechado = tq.length >= 3 && passou24h(tq[tq.length - 1]);
+  // 24h sem resposta da cliente depois do nosso ÚLTIMO toque = não desenvolveu.
+  // Cada follow-up reinicia o prazo; se a cliente responder depois, volta a "desenvolveu".
+  const fechado = tq.length >= 1 && passou24h(tq[tq.length - 1]);
   return { classe: fechado ? "nao_desenvolveu" : "aberto", inicio, primeiraResposta: tResp, respondidaPorIA: porIA, followups, semFollowup };
 }
 
