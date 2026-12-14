@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { POST as enviarEtapa } from "@/app/api/funis/enviar/route";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -46,7 +47,12 @@ export async function POST(req: NextRequest) {
     // Inserir com ON CONFLICT DO NOTHING para proteger contra race condition de insert duplo
     const agora = new Date();
     let acumulado = 0;
-    const rows = etapas.map((etapa) => {
+    // O pós-texto da IA vai junto com a última etapa imediata (delay 0 desde o início):
+    // quem envia essa etapa (aqui ou o cron) manda o texto logo depois, só se a mídia sair.
+    let ultimaImediata = -1;
+    for (let i = 0; i < etapas.length && (etapas[i].delay_minutos || 0) === 0; i++) ultimaImediata = i;
+    const idxPosTexto = ultimaImediata >= 0 ? ultimaImediata : 0;
+    const rows = etapas.map((etapa, idx) => {
       acumulado += etapa.delay_minutos || 0;
       const agendarPara = new Date(agora.getTime() + acumulado * 60 * 1000);
       return {
@@ -59,6 +65,7 @@ export async function POST(req: NextRequest) {
         agendar_para: agendarPara.toISOString(),
         status: "pendente",
         disparado_por: disparado_por || "manual",
+        pos_texto: pos_texto && idx === idxPosTexto ? pos_texto : null,
       };
     });
 
@@ -71,74 +78,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, motivo: "Erro ao agendar etapas" }, { status: 500 });
     }
 
-    // 4. Enviar todas as etapas com delay=0 imediatamente (em sequência)
+    // 4. Enviar todas as etapas com delay=0 imediatamente (em sequência), no mesmo processo.
+    // Chamar /api/funis/enviar por HTTP aqui fazia a Vercel barrar a cadeia de chamadas internas
+    // (webhook → responder → disparar → enviar) e as fotos só saíam depois, pelo cron.
+    // O pós-texto vai gravado na última etapa imediata e é enviado pelo próprio enviar, depois da mídia.
     if (inseridos?.length) {
-      for (let i = 0; i < etapas.length; i++) {
-        if ((etapas[i].delay_minutos || 0) === 0) {
-          try {
-            await fetch(`${APP_URL}/api/funis/enviar`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ funil_fila_id: inseridos[i].id }),
-            });
-          } catch (e) {
-            console.error(`[funis/disparar] Erro ao enviar etapa ${i + 1}:`, e);
-          }
-        } else {
-          break; // Etapas com delay > 0 serão processadas pelo cron
-        }
-      }
-    }
-
-    // 5. Enviar pós-texto da IA (após todas as etapas imediatas)
-    if (pos_texto) {
-      try {
-        // Buscar dados de envio
-        const { data: ag } = await supabase.from("agencias")
-          .select("evolution_url, evolution_key, whatsapp_instancia, parent_id")
-          .eq("id", agencia_id).single();
-        let evoUrl = ag?.evolution_url || "";
-        let evoKey = ag?.evolution_key || "";
-        if (!evoUrl && ag?.parent_id) {
-          const { data: parent } = await supabase.from("agencias")
-            .select("evolution_url, evolution_key").eq("id", ag.parent_id).single();
-          if (parent) { evoUrl = parent.evolution_url || ""; evoKey = parent.evolution_key || ""; }
-        }
-        const destino = contato_jid || contato_numero;
-        if (evoUrl && evoKey && ag?.whatsapp_instancia) {
-          // Simular digitação
-          try {
-            await fetch(`${evoUrl}/chat/sendPresence/${ag.whatsapp_instancia}`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", apikey: evoKey },
-              body: JSON.stringify({ number: destino, presence: "composing", delay: 1500 }),
-            });
-          } catch {}
-          await new Promise(r => setTimeout(r, 2000));
-          // Enviar mensagem
-          const sendRes = await fetch(`${evoUrl}/message/sendText/${ag.whatsapp_instancia}`, {
+      const filaDaEtapa = new Map(inseridos.map((r: any) => [r.etapa_id, r.id]));
+      for (let i = 0; i <= ultimaImediata; i++) {
+        const filaId = filaDaEtapa.get(etapas[i].id);
+        if (!filaId) continue;
+        try {
+          const res = await enviarEtapa(new NextRequest(`${APP_URL}/api/funis/enviar`, {
             method: "POST",
-            headers: { "Content-Type": "application/json", apikey: evoKey },
-            body: JSON.stringify({ number: destino, text: pos_texto }),
-          });
-          // Salvar no banco usando ID real do WhatsApp para prevenir eco duplicado
-          let msgId = `ia_pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-          try {
-            const sendData = await sendRes.json();
-            if (sendData.key?.id) msgId = sendData.key.id;
-          } catch {}
-          await supabase.from("mensagens").insert({
-            conversa_id, agencia_id, mensagem_id: msgId,
-            de_mim: true, tipo: "text", conteudo: pos_texto,
-            status: "sent", enviada_por_ia: true, created_at: new Date().toISOString(),
-          });
-          await supabase.from("conversas").update({
-            ultima_mensagem: pos_texto, ultima_mensagem_at: new Date().toISOString(),
-          }).eq("id", conversa_id);
-          console.log(`[funis/disparar] Pós-texto enviado: ${pos_texto.slice(0, 50)}`);
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ funil_fila_id: filaId }),
+          }));
+          const j = await res.json().catch(() => ({}));
+          if (!j?.ok) {
+            console.error(`[funis/disparar] Etapa ${i + 1} não enviada: ${j?.motivo || j?.error || res.status}`);
+            break; // não manda as próximas fora de ordem; as pendentes ficam para o cron
+          }
+        } catch (e) {
+          console.error(`[funis/disparar] Erro ao enviar etapa ${i + 1}:`, e);
+          break;
         }
-      } catch (e) {
-        console.error("[funis/disparar] Erro pós-texto:", e);
       }
     }
 

@@ -184,6 +184,43 @@ export async function POST(req: NextRequest) {
     }).eq("id", funil_fila_id);
 
     console.log(`[funis/enviar] Enviado etapa ${etapa.ordem} (${tipo}) para ${destino}`);
+
+    // 10. Pós-texto da IA (ex.: "É um resultado parecido...?") — só depois que a mídia saiu
+    if (fila.pos_texto) {
+      try {
+        try {
+          await evoFetch(`${evoUrl}/chat/sendPresence/${ag.whatsapp_instancia}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", apikey: evoKey },
+            body: JSON.stringify({ number: destino, presence: "composing", delay: 1500 }),
+          });
+        } catch {}
+        await new Promise(r => setTimeout(r, 2000));
+        const posRes = await evoFetch(`${evoUrl}/message/sendText/${ag.whatsapp_instancia}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", apikey: evoKey },
+          body: JSON.stringify({ number: destino, text: fila.pos_texto }),
+        });
+        if (posRes.ok) {
+          let posId = `ia_pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          try { const d = await posRes.json(); if (d.key?.id) posId = d.key.id; } catch {}
+          await supabase.from("mensagens").insert({
+            conversa_id: fila.conversa_id, agencia_id: fila.agencia_id, mensagem_id: posId,
+            de_mim: true, tipo: "text", conteudo: fila.pos_texto,
+            status: "sent", enviada_por_ia: true, created_at: new Date().toISOString(),
+          });
+          await supabase.from("conversas").update({
+            ultima_mensagem: fila.pos_texto, ultima_mensagem_at: new Date().toISOString(),
+          }).eq("id", fila.conversa_id);
+          console.log(`[funis/enviar] Pós-texto enviado: ${String(fila.pos_texto).slice(0, 50)}`);
+        } else {
+          console.error(`[funis/enviar] Erro pós-texto: Evolution ${posRes.status}`);
+        }
+      } catch (e) {
+        console.error("[funis/enviar] Erro pós-texto:", e);
+      }
+    }
+
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     console.error("[funis/enviar] Exceção:", e);
