@@ -208,10 +208,11 @@ export default function FunisPage() {
       }
       if (!funilId) throw new Error("Falha ao salvar funil");
 
-      // delete all etapas and re-insert
-      await supabase.from("funil_etapas").delete().eq("funil_id", funilId);
+      // delete all etapas and re-insert (se apagar falhar, não insere — senão o funil fica com as antigas + as novas)
+      const { error: delErr } = await supabase.from("funil_etapas").delete().eq("funil_id", funilId);
+      if (delErr) throw new Error(delErr.message);
       if (etapas.length) {
-        await supabase.from("funil_etapas").insert(
+        const { error: insErr } = await supabase.from("funil_etapas").insert(
           etapas.map((e, i) => ({
             funil_id: funilId,
             agencia_id: agId,
@@ -224,6 +225,7 @@ export default function FunisPage() {
             ativo: e.ativo,
           }))
         );
+        if (insErr) throw new Error(insErr.message);
       }
       setModalOpen(false);
       await carregar();
