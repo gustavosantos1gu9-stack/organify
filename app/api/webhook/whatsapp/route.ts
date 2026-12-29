@@ -662,10 +662,28 @@ export async function POST(req: NextRequest) {
           // Mensagens fromMe de grupos não são conversas de inbox — sair após comandos
           if (isGroup) return NextResponse.json({ ok: true });
 
-          let { data: conv } = await supabase.from("conversas")
-            .select("id, fbclid, utm_campaign, utm_content, contato_jid, origem")
-            .eq("agencia_id", ag.id).eq("contato_numero", numero)
-            .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
+          let conv: any = null;
+          // Resposta da equipe para lead de anúncio (@lid): vai para a conversa aberta pela 1ª mensagem
+          // (sem número ainda), não para uma conversa nova com o número.
+          if (isLid) {
+            const { data: lidConv } = await supabase.from("conversas")
+              .select("id, fbclid, utm_campaign, utm_content, contato_jid, origem, contato_numero")
+              .eq("agencia_id", ag.id).eq("contato_jid", remoteJid)
+              .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
+            if (lidConv && (!lidConv.contato_numero || lidConv.contato_numero === numero)) {
+              conv = lidConv;
+              if (!lidConv.contato_numero && numeroReal) {
+                try { await supabase.from("conversas").update({ contato_numero: numeroReal }).eq("id", lidConv.id); } catch {}
+              }
+            }
+          }
+          if (!conv) {
+            const { data: porNumero } = await supabase.from("conversas")
+              .select("id, fbclid, utm_campaign, utm_content, contato_jid, origem")
+              .eq("agencia_id", ag.id).eq("contato_numero", numero)
+              .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
+            conv = porNumero;
+          }
           // Criar conversa se não existe (mensagem enviada por mim pra contato novo)
           if (!conv) {
             // Para fromMe, pushName é o nome do REMETENTE (eu), não do destinatário
@@ -934,11 +952,26 @@ export async function POST(req: NextRequest) {
       let eraNovaConversa = false;
       // Para filha @lid sem número real (numeroEfetivo = null): pular busca por número → JID abaixo
       const lookupNumero = isFilha ? numeroEfetivo : numero;
-      let { data: conversa } = lookupNumero !== null
-        ? await supabase.from("conversas")
-            .select("*").eq("agencia_id", agencia.id).eq("contato_numero", lookupNumero)
-            .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle()
-        : { data: null };
+      let conversa: any = null;
+      // Lead de anúncio: a 1ª mensagem chega só com o @lid (sem número) e abre uma conversa sem número,
+      // onde a IA é ligada. Quando o número aparece, as próximas mensagens têm que ir para ESSA conversa,
+      // e não para outra conversa antiga/nova com o número — senão a IA nunca vê as respostas.
+      if (isLid && lookupNumero) {
+        const { data: lidSemNumero } = await supabase.from("conversas")
+          .select("*").eq("agencia_id", agencia.id).eq("contato_jid", remoteJid).is("contato_numero", null)
+          .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
+        if (lidSemNumero) {
+          conversa = lidSemNumero;
+          try { await supabase.from("conversas").update({ contato_numero: lookupNumero }).eq("id", lidSemNumero.id); } catch {}
+          conversa.contato_numero = lookupNumero;
+        }
+      }
+      if (!conversa && lookupNumero !== null) {
+        const { data: porNumero } = await supabase.from("conversas")
+          .select("*").eq("agencia_id", agencia.id).eq("contato_numero", lookupNumero)
+          .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
+        conversa = porNumero;
+      }
 
       // Fallback: se não achou pelo número e é @lid, buscar pela jid
       // Cobre o caso onde a conversa foi criada com o lid-number antes de resolver o número real
@@ -1013,7 +1046,7 @@ export async function POST(req: NextRequest) {
           console.log(`[webhook] Conversa reativada após 30 dias: ${numero}`);
         }
         // Só atualizar nome se o novo nome é real (não é número) e o atual é número ou vazio
-        const nomeAtualENumero = !conversa.contato_nome || /^\d+$/.test(conversa.contato_nome);
+        const nomeAtualENumero = !conversa.contato_nome || /^\d+$/.test(conversa.contato_nome) || conversa.contato_nome === "Contato via anúncio";
         const nomeNovoEReal = nome && !/^\d+$/.test(nome);
         if (nomeNovoEReal && nomeAtualENumero) {
           updateConv.contato_nome = nome;

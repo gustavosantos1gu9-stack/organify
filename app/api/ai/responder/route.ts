@@ -392,6 +392,8 @@ ${ag.openai_prompt_sistema}`;
 
     // Fica true só quando a lista real de horários livres entrou no contexto da IA
     let agendaInjetada = false;
+    // Datas (dd/mm) que vieram da agenda online com horário livre — a resposta só pode oferecer estas.
+    const datasOfertaveis = new Set<string>();
 
     // podeAgendar: grava na agenda (Google). Só com o link da agenda online, a IA oferece
     // horários reais (somente leitura) e passa a confirmação para a profissional.
@@ -427,7 +429,8 @@ ${ag.openai_prompt_sistema}`;
       const dates: string[] = [];
       const dateLabels: Record<string, string> = {};
       const dateDisplay: Record<string, string> = {};
-      for (let i = 1; i <= 14; i++) {
+      // 28 dias: com 14, quem pedia "janeiro" no meio de dezembro ficava fora da lista e a IA inventava data.
+      for (let i = 1; i <= 28; i++) {
         const brtDay = new Date(brtTodayMidnight.getTime() + i * 86400000);
         const dataStr = `${brtDay.getUTCFullYear()}-${String(brtDay.getUTCMonth()+1).padStart(2,"0")}-${String(brtDay.getUTCDate()).padStart(2,"0")}`;
         dates.push(dataStr);
@@ -462,7 +465,9 @@ REGRAS DE DATA:
           // Agenda real no MinhaAgenda: horários livres vêm do link dela (descontando o que
           // já está ocupado no Google). Se o link falhar, segue com o cálculo pelo Google.
           const slugMA = (ag as any).minhaagenda_slug as string | null;
-          const datasAtend = dates.filter(d => baseConfig.dias_semana.includes(new Date(`${d}T12:00:00Z`).getUTCDay()));
+          // Feriados de fim de ano nunca entram na oferta da IA, mesmo que a agenda online mostre horário.
+          const FERIADOS_MMDD = ["12-24", "12-25", "12-31", "01-01"];
+          const datasAtend = dates.filter(d => baseConfig.dias_semana.includes(new Date(`${d}T12:00:00Z`).getUTCDay()) && !FERIADOS_MMDD.includes(d.slice(5)));
           let ocupadoGoogle: { start: string; end: string }[] | null = null;
           if (slugMA && datasAtend.length && podeAgendar) {
             ocupadoGoogle = await getFreeBusy(ag.google_calendar_refresh_token, `${datasAtend[0]}T00:00:00-03:00`, `${datasAtend[datasAtend.length - 1]}T23:59:59-03:00`).catch(() => []);
@@ -491,9 +496,10 @@ REGRAS DE DATA:
             const diasComSlots = resultados.filter(r => r.slots.length > 0).map(r => ({ ...r, diaSemana: dateLabels[r.data] }));
             const nomes = servicesComEssaDuracao.map(s => s.nome).join(", ");
             const slotsTexto = diasComSlots.length === 0
-              ? "Sem disponibilidade nos próximos 7 dias."
+              ? "Sem disponibilidade nos próximos 28 dias."
               : diasComSlots.map(d => `  ${d.diaSemana} (${dateDisplay[d.data]}): ${d.slots.join(", ")}`).join("\n");
             blocoServicos += `\n▸ ${nomes} (${dur}min):\n${slotsTexto}\n`;
+            for (const d of diasComSlots) datasOfertaveis.add(dateDisplay[d.data]);
           }
 
           const nomesList = servicosAgenda.map(s => `"${s.nome}" (${s.duracao_minutos}min)`).join(", ");
@@ -505,7 +511,8 @@ REGRAS:
 - SÓ sugira horários EXATAMENTE como aparecem na lista do serviço certo (avaliação na lista de avaliação, procedimento na lista do procedimento). NUNCA invente horários e nunca ofereça dia que não esteja na lista.
 - Sugira 2 ou 3 opções do próximo dia disponível, respeitando a preferência que a cliente já deu (dia, período, semana que vem).
 - "Semana que vem" ou "próxima semana" é a semana SEGUINTE à atual.
-- Ao citar uma data use dd/mm, com o dia da semana conferido no calendário. Nunca escreva o ano.
+- Se a cliente pedir um mês ou período (ex.: "janeiro", "depois do dia 10"), ofereça SÓ datas da lista que estejam dentro desse período. Se não houver nenhuma, diga que vai confirmar com a equipe e termine com [HANDOFF HUMANO: conferir horário].
+- Ao citar uma data use dd/mm, com o dia da semana conferido no calendário. Nunca escreva o ano. Nunca escreva "dia N" sem o mês.
 - Você NÃO grava o agendamento. Quando a cliente escolher um horário da lista, peça o nome completo (se ainda não tiver) e então responda: Perfeito, {nome}. Vou reservar {dia da semana} ({dd/mm}) às {horário} pra você e nossa equipe já te confirma por aqui. Termine essa mensagem com [HANDOFF HUMANO: confirmar agendamento].
 - NUNCA use [AGENDAR:...] e nunca diga que o horário está agendado ou confirmado.`;
             agendaInjetada = true;
@@ -761,7 +768,9 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
 
     // 6a2. Detectar HANDOFF HUMANO: enviar mensagem ao lead e desativar IA
     const handoffMatch = resposta.match(/\[HANDOFF HUMANO[^\]]*\]/i);
+    let iaDesligadaPorHandoff = false;
     if (handoffMatch) {
+      iaDesligadaPorHandoff = true;
       // Remover a tag da mensagem e enviar o texto humano ao lead
       resposta = resposta.replace(/\[HANDOFF HUMANO[^\]]*\]/gi, "").trim();
       // Desativar IA para esta conversa (humano assume)
@@ -787,6 +796,22 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
       resposta = resposta.replace(/\s*\((?:data|dd\/mm|hor[aá]rio)\)/gi, "").replace(/\{[A-Z_]{3,}\}/g, "").replace(/[ \t]{2,}/g, " ").trim();
     }
     if (!resposta) return NextResponse.json({ ok: false, motivo: "Resposta ficou vazia após limpar comandos" });
+
+    // 6a3. Data oferecida fora da agenda real: a IA já ofereceu 30/12 para quem pediu janeiro e
+    // "sexta dia 5" quando 05/01 era terça. Se a resposta oferece horário numa data que não veio
+    // da agenda online, não envia: passa para a equipe confirmar.
+    if (agendaInjetada && datasOfertaveis.size > 0 && /\b\d{1,2}(?::\d{2}|h\d{0,2})\b|\bàs\s+\d{1,2}/i.test(resposta)) {
+      const ofertaveisDia = new Set([...datasOfertaveis].map(d => String(parseInt(d.slice(0, 2), 10))));
+      const citadasDDMM = [...resposta.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)].map(m => `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}`);
+      const citadasDia = [...resposta.matchAll(/\bdia\s+(\d{1,2})\b(?!\s*\/)/gi)].map(m => String(parseInt(m[1], 10)));
+      const foraDaAgenda = citadasDDMM.filter(d => !datasOfertaveis.has(d)).concat(citadasDia.filter(d => !ofertaveisDia.has(d)));
+      if (foraDaAgenda.length) {
+        console.warn(`[IA] Data fora da agenda (${foraDaAgenda.join(", ")}) — passando para a equipe: ${resposta.slice(0, 160)}`);
+        resposta = "Para essa data eu preciso confirmar com a equipe os horários livres. Já te retornamos por aqui!";
+        iaDesligadaPorHandoff = true;
+        await supabase.from("conversas").update({ ia_ativada: false }).eq("id", conversa_id);
+      }
+    }
 
     // 6b. Detectar comando de agendamento na resposta da IA
     console.log(`[IA] Resposta bruta (100chars): ${resposta.slice(-100)}`);
@@ -1113,6 +1138,23 @@ ${funisAtivos.map(f => `- "${f.nome}"${f.descricao ? `: ${f.descricao}` : ""}`).
 
     for (let i = 0; i < mensagens.length; i++) {
       const parte = mensagens[i];
+
+      // A equipe pode ter entrado na conversa enquanto a IA pensava: confere antes de cada mensagem.
+      {
+        const { data: convAgora } = await supabase.from("conversas").select("ia_ativada").eq("id", conversa_id).single();
+        const { data: humanoAgora } = await supabase.from("mensagens")
+          .select("id").eq("conversa_id", conversa_id).eq("de_mim", true).eq("enviada_por_ia", false)
+          // mesma referência do passo 3: resposta automática do WhatsApp Business (< 30s do lead) não conta
+          .gt("created_at", msgLeadRef
+            ? new Date(new Date(msgLeadRef.created_at).getTime() + 30 * 1000).toISOString()
+            : new Date(Date.now() - 2 * 60 * 1000).toISOString()).limit(1);
+        if ((iaJaAtivada && !iaDesligadaPorHandoff && convAgora && !convAgora.ia_ativada) || humanoAgora?.length) {
+          console.log(`[IA] Equipe assumiu durante a resposta (${conversa_id}) — parando na parte ${i + 1}`);
+          envioOk = false;
+          break;
+        }
+      }
+
       const msgIdPre = `ia_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
       // Salvar no banco
