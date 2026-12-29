@@ -667,10 +667,13 @@ export async function POST(req: NextRequest) {
           // (sem número ainda), não para uma conversa nova com o número.
           if (isLid) {
             const { data: lidConv } = await supabase.from("conversas")
-              .select("id, fbclid, utm_campaign, utm_content, contato_jid, origem, contato_numero")
+              .select("id, fbclid, utm_campaign, utm_content, contato_jid, origem, contato_numero, ultima_mensagem_at")
               .eq("agencia_id", ag.id).eq("contato_jid", remoteJid)
               .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
-            if (lidConv && (!lidConv.contato_numero || lidConv.contato_numero === numero)) {
+            const { data: numMaisRecente } = lidConv && !lidConv.contato_numero && numeroReal ? await supabase.from("conversas")
+              .select("id").eq("agencia_id", ag.id).eq("contato_numero", numeroReal)
+              .gt("ultima_mensagem_at", (lidConv as any).ultima_mensagem_at || "1970-01-01").limit(1).maybeSingle() : { data: null };
+            if (lidConv && !numMaisRecente && (!lidConv.contato_numero || lidConv.contato_numero === numero)) {
               conv = lidConv;
               if (!lidConv.contato_numero && numeroReal) {
                 try { await supabase.from("conversas").update({ contato_numero: numeroReal }).eq("id", lidConv.id); } catch {}
@@ -960,7 +963,12 @@ export async function POST(req: NextRequest) {
         const { data: lidSemNumero } = await supabase.from("conversas")
           .select("*").eq("agencia_id", agencia.id).eq("contato_jid", remoteJid).is("contato_numero", null)
           .order("ultima_mensagem_at", { ascending: false }).limit(1).maybeSingle();
-        if (lidSemNumero) {
+        // Só vale se não houver conversa com o número mais recente que ela (conversas que já se
+        // dividiram antes desta correção seguem na conversa com o número, onde a equipe atende).
+        const { data: numMaisRecente } = lidSemNumero ? await supabase.from("conversas")
+          .select("id").eq("agencia_id", agencia.id).eq("contato_numero", lookupNumero)
+          .gt("ultima_mensagem_at", lidSemNumero.ultima_mensagem_at).limit(1).maybeSingle() : { data: null };
+        if (lidSemNumero && !numMaisRecente) {
           conversa = lidSemNumero;
           try { await supabase.from("conversas").update({ contato_numero: lookupNumero }).eq("id", lidSemNumero.id); } catch {}
           conversa.contato_numero = lookupNumero;
